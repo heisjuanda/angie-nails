@@ -400,6 +400,10 @@ fieldset {
   overflow: hidden;
 }
 
+.ph picture {
+  display: contents;
+}
+
 .ph img {
   position: absolute;
   inset: 0;

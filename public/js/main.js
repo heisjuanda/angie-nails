@@ -6,14 +6,14 @@
  * category: "unas" | "cejas" | "pestanas"
  */
 const PORTFOLIO = [
-  { src: null, title: "Set acrílico", category: "unas" },
-  { src: null, title: "Semipermanente", category: "unas" },
-  { src: null, title: "Nail art", category: "unas" },
-  { src: null, title: "Polygel", category: "unas" },
-  { src: null, title: "Diseño de cejas", category: "cejas" },
-  { src: null, title: "Laminado", category: "cejas" },
-  { src: null, title: "Volumen", category: "pestanas" },
-  { src: null, title: "Lifting", category: "pestanas" },
+  { src: "/img/portafolio/marmol-dorado", title: "Set acrílico", category: "unas" },
+  { src: "/img/portafolio/francesa-conchas", title: "Semipermanente", category: "unas" },
+  { src: "/img/portafolio/flores-3d", title: "Nail art", category: "unas" },
+  { src: "/img/portafolio/minimal-lineas", title: "Polygel", category: "unas" },
+  { src: "/img/portafolio/ceja-design", title: "Diseño de cejas", category: "cejas" },
+  { src: "/img/portafolio/henna-cejas", title: "Laminado", category: "cejas" },
+  { src: "/img/portafolio/pestanas-pelo-a-pelo", title: "Volumen", category: "pestanas" },
+  { src: "/img/portafolio/pestanas", title: "Lifting", category: "pestanas" },
 ];
 
 const CATEGORY_LABEL = { unas: "Uñas", cejas: "Cejas", pestanas: "Pestañas" };
@@ -60,7 +60,34 @@ function initPortfolio() {
   PORTFOLIO.forEach((item, i) => {
     const media = el("div", { class: `ph tone-${(i % 4) + 1}` });
     if (item.src) {
-      media.append(el("img", { src: item.src, alt: `${item.title} · ${CATEGORY_LABEL[item.category]}`, loading: "lazy" }));
+      const basePath = item.src.replace(/\.(avif|webp|jpg|jpeg|png)$/i, "");
+      const altText = `${item.title} · ${CATEGORY_LABEL[item.category]}`;
+
+      const picture = el("picture");
+      const sourceAvif = el("source", {
+        type: "image/avif",
+        srcset: `${basePath}-400.avif 400w, ${basePath}-800.avif 800w, ${basePath}.avif 1000w`,
+        sizes: "(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 380px",
+      });
+      const sourceWebp = el("source", {
+        type: "image/webp",
+        srcset: `${basePath}-400.webp 400w, ${basePath}-800.webp 800w, ${basePath}.webp 1000w`,
+        sizes: "(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 380px",
+      });
+      const img = el("img", {
+        src: `${basePath}-800.webp`,
+        alt: altText,
+        loading: "lazy",
+        decoding: "async",
+        width: "1000",
+        height: "1241",
+      });
+      img.addEventListener("error", () => {
+        media.innerHTML = PHOTO_ICON;
+      });
+
+      picture.append(sourceAvif, sourceWebp, img);
+      media.append(picture);
     } else {
       media.innerHTML = PHOTO_ICON;
     }
