@@ -370,9 +370,35 @@
           </ul>
         </div>
 
-        <div class="hero-media" aria-hidden="true">
-          <div class="ph ph-arch hero-arch"><span class="ph-label">[Foto destacada · set de uñas]</span></div>
-          <div class="ph hero-rect tone-3"><span class="ph-label">[Foto · pestañas]</span></div>
+        <div class="hero-media">
+          <div class="ph ph-arch hero-arch">
+            <picture>
+              <source type="image/avif"
+                srcset="/img/portafolio/francesa-conchas-400.avif 400w, /img/portafolio/francesa-conchas-800.avif 800w, /img/portafolio/francesa-conchas.avif 1000w"
+                sizes="(max-width: 900px) 92vw, 550px">
+              <source type="image/webp"
+                srcset="/img/portafolio/francesa-conchas-400.webp 400w, /img/portafolio/francesa-conchas-800.webp 800w, /img/portafolio/francesa-conchas.webp 1000w"
+                sizes="(max-width: 900px) 92vw, 550px">
+              <img src="/img/portafolio/francesa-conchas-800.webp"
+                alt="Set de uñas francesa con conchas en Luxury Aesthetics"
+                width="1000" height="1241"
+                fetchpriority="high" decoding="async">
+            </picture>
+          </div>
+          <div class="ph hero-rect tone-3">
+            <picture>
+              <source type="image/avif"
+                srcset="/img/portafolio/pestanas-pelo-a-pelo-400.avif 400w, /img/portafolio/pestanas-pelo-a-pelo-800.avif 800w, /img/portafolio/pestanas-pelo-a-pelo.avif 1000w"
+                sizes="(max-width: 900px) 0px, 350px">
+              <source type="image/webp"
+                srcset="/img/portafolio/pestanas-pelo-a-pelo-400.webp 400w, /img/portafolio/pestanas-pelo-a-pelo-800.webp 800w, /img/portafolio/pestanas-pelo-a-pelo.webp 1000w"
+                sizes="(max-width: 900px) 0px, 350px">
+              <img src="/img/portafolio/pestanas-pelo-a-pelo-800.webp"
+                alt="Extensiones de pestañas pelo a pelo en Luxury Aesthetics"
+                width="1000" height="1241"
+                loading="eager" decoding="async">
+            </picture>
+          </div>
           <img class="hero-badge" src="/img/logo-ac-400.avif" alt="" width="200" height="200">
         </div>
       </div>
@@ -955,8 +981,19 @@
     <!--  SOBRE MÍ -->
     <section class="section section-sand" id="sobre-mi">
       <div class="container about-grid">
-        <div class="ph ph-arch about-photo tone-2" aria-hidden="true">
-          <span class="ph-label">[Retrato de Angélica trabajando]</span>
+        <div class="ph ph-arch about-photo tone-2">
+          <picture>
+            <source type="image/avif"
+              srcset="/img/sobre-mi/angelica-400.avif 400w, /img/sobre-mi/angelica-800.avif 800w, /img/sobre-mi/angelica.avif 1000w"
+              sizes="(max-width: 900px) 92vw, 480px">
+            <source type="image/webp"
+              srcset="/img/sobre-mi/angelica-400.webp 400w, /img/sobre-mi/angelica-800.webp 800w, /img/sobre-mi/angelica.webp 1000w"
+              sizes="(max-width: 900px) 92vw, 480px">
+            <img src="/img/sobre-mi/angelica-800.webp"
+              alt="Angélica Castrillón, especialista en estética de uñas y mirada en Luxury Aesthetics"
+              width="1000" height="1241"
+              loading="lazy" decoding="async">
+          </picture>
         </div>
         <div class="about-copy">
           <p class="eyebrow">Sobre mí</p>

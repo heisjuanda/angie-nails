@@ -54,6 +54,355 @@ function initNav() {
 
 /* ----------------------------------------------------------- portafolio */
 const PHOTO_ICON = '<svg class="icon ph-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M20.5 16l-5-5-8.5 8.5"/></svg>';
+const ZOOM_ICON = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/><path d="M11 8v6M8 11h6"/></svg>';
+const CLOSE_ICON = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>';
+const PREV_ICON = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>';
+const NEXT_ICON = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>';
+
+function createPortfolioLightbox() {
+  const dialog = el("dialog", {
+    class: "portfolio-lightbox",
+    "aria-label": "Visor de portafolio",
+    "aria-modal": "true",
+  });
+
+  const counter = el("span", { class: "lightbox-counter", text: "1 / 8" });
+  const closeBtn = el("button", {
+    class: "lightbox-btn-close",
+    type: "button",
+    "aria-label": "Cerrar visor",
+  });
+  closeBtn.innerHTML = CLOSE_ICON;
+
+  const header = el("div", { class: "lightbox-header" }, [counter, closeBtn]);
+
+  const prevBtn = el("button", {
+    class: "lightbox-nav lightbox-nav-prev",
+    type: "button",
+    "aria-label": "Foto anterior",
+  });
+  prevBtn.innerHTML = PREV_ICON;
+
+  const nextBtn = el("button", {
+    class: "lightbox-nav lightbox-nav-next",
+    type: "button",
+    "aria-label": "Foto siguiente",
+  });
+  nextBtn.innerHTML = NEXT_ICON;
+
+  const picture = el("picture", { class: "lightbox-picture" });
+  const sourceAvif = el("source", { type: "image/avif" });
+  const sourceWebp = el("source", { type: "image/webp" });
+  const img = el("img", {
+    class: "lightbox-img",
+    alt: "",
+    decoding: "async",
+    width: "1000",
+    height: "1241",
+  });
+  picture.append(sourceAvif, sourceWebp, img);
+
+  const track = el("div", { class: "lightbox-track" }, [picture]);
+  const stage = el("div", { class: "lightbox-stage" }, [prevBtn, track, nextBtn]);
+
+  const titleEl = el("h3", { class: "lightbox-title" });
+  const categoryEl = el("span", { class: "lightbox-category" });
+  const info = el("div", { class: "lightbox-info" }, [titleEl, categoryEl]);
+
+  const ctaBtn = el("a", {
+    class: "lightbox-cta",
+    href: "#agendar",
+    text: "Agendar este diseño",
+  });
+
+  const footer = el("div", { class: "lightbox-footer" }, [info, ctaBtn]);
+  const hint = el("span", { class: "lightbox-hint", text: "Doble toque o pellizca para zoom" });
+
+  dialog.append(header, stage, footer, hint);
+  document.body.append(dialog);
+
+  let currentIdx = 0;
+  let scale = 1;
+  let posX = 0;
+  let posY = 0;
+  const minScale = 1;
+  const maxScale = 3.5;
+
+  let isPointerDown = false;
+  let pointerStart = { x: 0, y: 0 };
+  let startPos = { x: 0, y: 0 };
+  let initialPinchDistance = 0;
+  let initialScale = 1;
+  let lastTapTime = 0;
+  let lastTapPos = { x: 0, y: 0 };
+  let hasMoved = false;
+
+  function updateTransform(animate = false) {
+    track.style.transition = animate ? "transform 0.25s cubic-bezier(0.16, 1, 0.3, 1)" : "none";
+    track.style.transform = `translate3d(${posX}px, ${posY}px, 0) scale(${scale})`;
+    stage.classList.toggle("is-zoomed", scale > 1.05);
+  }
+
+  function clampPosition() {
+    const stageRect = stage.getBoundingClientRect();
+    const maxDragX = Math.max(0, (stageRect.width * scale - stageRect.width) / 2);
+    const maxDragY = Math.max(0, (stageRect.height * scale - stageRect.height) / 2);
+
+    if (scale <= 1) {
+      posX = 0;
+      posY = 0;
+    } else {
+      posX = Math.min(maxDragX, Math.max(-maxDragX, posX));
+      posY = Math.min(maxDragY, Math.max(-maxDragY, posY));
+    }
+  }
+
+  function setZoom(newScale, targetX, targetY, animate = true) {
+    const prevScale = scale;
+    scale = Math.min(maxScale, Math.max(minScale, newScale));
+
+    if (scale > 1 && prevScale !== scale && targetX !== undefined && targetY !== undefined) {
+      const stageRect = stage.getBoundingClientRect();
+      const centerX = stageRect.width / 2;
+      const centerY = stageRect.height / 2;
+      const dx = targetX - stageRect.left - centerX;
+      const dy = targetY - stageRect.top - centerY;
+      const factor = scale / prevScale;
+      posX = posX - dx * (factor - 1);
+      posY = posY - dy * (factor - 1);
+    }
+
+    clampPosition();
+    updateTransform(animate);
+  }
+
+  function resetZoom(animate = true) {
+    scale = 1;
+    posX = 0;
+    posY = 0;
+    updateTransform(animate);
+  }
+
+  function renderItem(idx) {
+    currentIdx = (idx + PORTFOLIO.length) % PORTFOLIO.length;
+    const item = PORTFOLIO[currentIdx];
+    if (!item || !item.src) return;
+
+    resetZoom(false);
+
+    counter.textContent = `${currentIdx + 1} / ${PORTFOLIO.length}`;
+    titleEl.textContent = item.title;
+    categoryEl.textContent = CATEGORY_LABEL[item.category] || "";
+    ctaBtn.setAttribute("data-book-category", item.category);
+
+    const basePath = item.src.replace(/\.(avif|webp|jpg|jpeg|png)$/i, "");
+    sourceAvif.srcset = `${basePath}-800.avif 800w, ${basePath}.avif 1000w`;
+    sourceWebp.srcset = `${basePath}-800.webp 800w, ${basePath}.webp 1000w`;
+    img.src = `${basePath}.avif`;
+    img.alt = `${item.title} · ${CATEGORY_LABEL[item.category]}`;
+  }
+
+  function open(idx) {
+    renderItem(idx);
+    dialog.showModal();
+    dialog.classList.add("is-open");
+    document.body.style.overflow = "hidden";
+
+    const isTouch = "ontouchstart" in window || navigator.maxTouchPoints > 0;
+    hint.textContent = isTouch ? "Doble toque o pellizca para zoom" : "Clic o rueda del mouse para zoom";
+
+    hint.classList.add("is-visible");
+    setTimeout(() => hint.classList.remove("is-visible"), 2500);
+
+    closeBtn.focus();
+  }
+
+  function close() {
+    dialog.classList.remove("is-open");
+    resetZoom(false);
+    setTimeout(() => {
+      dialog.close();
+      document.body.style.overflow = "";
+    }, 200);
+  }
+
+  closeBtn.addEventListener("click", close);
+  prevBtn.addEventListener("click", () => renderItem(currentIdx - 1));
+  nextBtn.addEventListener("click", () => renderItem(currentIdx + 1));
+
+  ctaBtn.addEventListener("click", () => {
+    close();
+  });
+
+  dialog.addEventListener("click", (e) => {
+    if (e.target === dialog) close();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (!dialog.open) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      close();
+    } else if (e.key === "ArrowLeft") {
+      renderItem(currentIdx - 1);
+    } else if (e.key === "ArrowRight") {
+      renderItem(currentIdx + 1);
+    }
+  });
+
+  let lastTouchEndTime = 0;
+
+  stage.addEventListener("touchstart", (e) => {
+    if (e.touches.length === 2) {
+      isPointerDown = false;
+      lastTapTime = 0;
+      initialPinchDistance = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      initialScale = scale;
+    } else if (e.touches.length === 1) {
+      const touch = e.touches[0];
+      const now = Date.now();
+      const distFromLastTap = Math.hypot(touch.clientX - lastTapPos.x, touch.clientY - lastTapPos.y);
+
+      if (now - lastTapTime < 320 && distFromLastTap < 40) {
+        lastTapTime = 0;
+        isPointerDown = false;
+        if (scale > 1.1) {
+          resetZoom(true);
+        } else {
+          setZoom(2.5, touch.clientX, touch.clientY, true);
+        }
+        return;
+      }
+
+      lastTapTime = now;
+      lastTapPos = { x: touch.clientX, y: touch.clientY };
+
+      isPointerDown = true;
+      hasMoved = false;
+      pointerStart = { x: touch.clientX, y: touch.clientY };
+      startPos = { x: posX, y: posY };
+      track.style.transition = "none";
+    }
+  }, { passive: true });
+
+  stage.addEventListener("touchmove", (e) => {
+    if (e.touches.length === 2 && initialPinchDistance > 0) {
+      const dist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      const ratio = dist / initialPinchDistance;
+      scale = Math.min(maxScale, Math.max(0.9, initialScale * ratio));
+      clampPosition();
+      updateTransform(false);
+    } else if (e.touches.length === 1 && isPointerDown) {
+      const touch = e.touches[0];
+      const dx = touch.clientX - pointerStart.x;
+      const dy = touch.clientY - pointerStart.y;
+      if (Math.hypot(dx, dy) > 8) hasMoved = true;
+
+      if (scale > 1.05) {
+        posX = startPos.x + dx;
+        posY = startPos.y + dy;
+        clampPosition();
+        updateTransform(false);
+      }
+    }
+  }, { passive: true });
+
+  stage.addEventListener("touchend", (e) => {
+    lastTouchEndTime = Date.now();
+    if (e.touches.length === 0) {
+      if (initialPinchDistance > 0) {
+        initialPinchDistance = 0;
+        if (scale < 1.1) resetZoom(true);
+        else {
+          clampPosition();
+          updateTransform(true);
+        }
+      } else if (isPointerDown) {
+        isPointerDown = false;
+        if (scale <= 1.05 && hasMoved) {
+          const dx = (e.changedTouches[0]?.clientX || 0) - pointerStart.x;
+          const dy = (e.changedTouches[0]?.clientY || 0) - pointerStart.y;
+          if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) {
+            if (dx < 0) renderItem(currentIdx + 1);
+            else renderItem(currentIdx - 1);
+          } else if (dy > 80 && Math.abs(dy) > Math.abs(dx)) {
+            close();
+          }
+        } else if (scale > 1.05) {
+          clampPosition();
+          updateTransform(true);
+        }
+      }
+    }
+  }, { passive: true });
+
+  stage.addEventListener("touchcancel", () => {
+    lastTouchEndTime = Date.now();
+    isPointerDown = false;
+    initialPinchDistance = 0;
+  }, { passive: true });
+
+  let isMouseDown = false;
+  let mouseStart = { x: 0, y: 0 };
+  let mouseStartPos = { x: 0, y: 0 };
+
+  stage.addEventListener("mousedown", (e) => {
+    if (Date.now() - lastTouchEndTime < 750) return;
+    if (e.button !== 0) return;
+    if (e.target.closest(".lightbox-nav")) return;
+    isMouseDown = true;
+    hasMoved = false;
+    mouseStart = { x: e.clientX, y: e.clientY };
+    mouseStartPos = { x: posX, y: posY };
+    if (scale > 1.05) stage.classList.add("is-dragging");
+  });
+
+  window.addEventListener("mousemove", (e) => {
+    if (!isMouseDown) return;
+    if (Date.now() - lastTouchEndTime < 750) return;
+    const dx = e.clientX - mouseStart.x;
+    const dy = e.clientY - mouseStart.y;
+    if (Math.hypot(dx, dy) > 5) hasMoved = true;
+
+    if (scale > 1.05) {
+      posX = mouseStartPos.x + dx;
+      posY = mouseStartPos.y + dy;
+      clampPosition();
+      updateTransform(false);
+    }
+  });
+
+  window.addEventListener("mouseup", (e) => {
+    if (!isMouseDown) return;
+    if (Date.now() - lastTouchEndTime < 750) return;
+    isMouseDown = false;
+    stage.classList.remove("is-dragging");
+
+    if (!hasMoved) {
+      if (scale > 1.2) resetZoom(true);
+      else setZoom(2.5, e.clientX, e.clientY, true);
+    } else if (scale > 1.05) {
+      clampPosition();
+      updateTransform(true);
+    }
+  });
+
+  stage.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const zoomDelta = e.deltaY < 0 ? 0.35 : -0.35;
+    setZoom(scale + zoomDelta, e.clientX, e.clientY, true);
+  }, { passive: false });
+
+  return { open, close };
+}
+
+let portfolioLightbox = null;
 
 function initPortfolio() {
   const grid = $("[data-portfolio-grid]");
@@ -86,18 +435,44 @@ function initPortfolio() {
         media.innerHTML = PHOTO_ICON;
       });
 
+      const badge = el("span", { class: "ph-zoom-badge", "aria-hidden": "true" });
+      badge.innerHTML = ZOOM_ICON;
+
       picture.append(sourceAvif, sourceWebp, img);
-      media.append(picture);
+      media.append(picture, badge);
     } else {
       media.innerHTML = PHOTO_ICON;
     }
-    grid.append(el("li", { class: "portfolio-item", "data-category": item.category }, [
+
+    const card = el("li", {
+      class: "portfolio-item",
+      "data-category": item.category,
+      tabindex: item.src ? "0" : "-1",
+      role: item.src ? "button" : "listitem",
+      "aria-label": item.src ? `Ver ampliación de ${item.title} (${CATEGORY_LABEL[item.category]})` : item.title,
+    }, [
       media,
       el("p", { class: "portfolio-caption" }, [
         el("span", { text: item.src ? item.title : `[${item.title}]` }),
         el("span", { text: CATEGORY_LABEL[item.category] }),
       ]),
-    ]));
+    ]);
+
+    if (item.src) {
+      const openModal = () => {
+        if (!portfolioLightbox) portfolioLightbox = createPortfolioLightbox();
+        portfolioLightbox.open(i);
+      };
+      card.addEventListener("click", openModal);
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openModal();
+        }
+      });
+    }
+
+    grid.append(card);
   });
 
   const buttons = $$("[data-portfolio-filters] [data-filter]");
@@ -165,18 +540,18 @@ function initBrand(config) {
   const firstName = (specialist.name || "").split(" ")[0] || "";
   const brandName = studio.short_name || studio.name;
 
-  $$("[data-brand-name]").forEach((el) => { el.textContent = brandName; });
-  $$("[data-brand-full-name]").forEach((el) => { el.textContent = studio.name; });
-  $$("[data-brand-tag]").forEach((el) => { el.textContent = studio.tagline; });
-  $$("[data-specialist-name]").forEach((el) => { el.textContent = specialist.name; });
-  $$("[data-specialist-first]").forEach((el) => { el.textContent = firstName; });
-  $$("[data-specialist-bio]").forEach((el) => { el.textContent = specialist.bio; });
+  if (brandName) $$("[data-brand-name]").forEach((el) => { el.textContent = brandName; });
+  if (studio.name) $$("[data-brand-full-name]").forEach((el) => { el.textContent = studio.name; });
+  if (studio.tagline) $$("[data-brand-tag]").forEach((el) => { el.textContent = studio.tagline; });
+  if (specialist.name) $$("[data-specialist-name]").forEach((el) => { el.textContent = specialist.name; });
+  if (firstName) $$("[data-specialist-first]").forEach((el) => { el.textContent = firstName; });
+  if (specialist.bio) $$("[data-specialist-bio]").forEach((el) => { el.textContent = specialist.bio; });
   if (specialist.quote) {
     $$("[data-specialist-quote]").forEach((el) => { el.textContent = `“${specialist.quote}”`; });
   }
-  $$("[data-studio-neighborhood]").forEach((el) => { el.textContent = studio.neighborhood; });
-  $$("[data-studio-city]").forEach((el) => { el.textContent = studio.city; });
-  $$("[data-phone-display]").forEach((el) => { el.textContent = studio.phone_display; });
+  if (studio.neighborhood) $$("[data-studio-neighborhood]").forEach((el) => { el.textContent = studio.neighborhood; });
+  if (studio.city) $$("[data-studio-city]").forEach((el) => { el.textContent = studio.city; });
+  if (studio.phone_display) $$("[data-phone-display]").forEach((el) => { el.textContent = studio.phone_display; });
   if (studio.social?.instagram_url) {
     $$("[data-social-instagram]").forEach((el) => { el.href = studio.social.instagram_url; });
   }

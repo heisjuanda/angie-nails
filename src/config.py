@@ -14,7 +14,43 @@ try:
 except Exception:
     _SITE_DATA = {}
 
-STUDIO = _SITE_DATA.get("studio", {})
+_DEFAULT_STUDIO = {
+    "name": "AC Luxury Aesthetics",
+    "short_name": "Luxury Aesthetics",
+    "manifest_short_name": "Luxury AC",
+    "tagline": "Uñas · Cejas · Pestañas",
+    "brand_description": "Estudio privado de belleza en La Flora, Norte de Cali. Especialistas en uñas semipermanentes, acrílicas, polygel, lifting de pestañas y diseño de cejas con cita previa.",
+    "phone_display": "+57 324 596 7079",
+    "whatsapp": "573245967079",
+    "city": "Cali",
+    "neighborhood": "La Flora",
+    "address": "Av 3bn #56-00, Urb. La Flora, Cali, Valle del Cauca",
+    "reference": "Av 3bn #56-00, Urb. La Flora, Cali, Valle del Cauca",
+    "maps_url": "https://maps.google.com/?q=3.486833,-76.513833",
+    "waze_url": "https://waze.com/ul?ll=3.486833,-76.513833&navigate=yes",
+    "social": {
+        "instagram_handle": "@lashes_nails_a.c",
+        "instagram_url": "https://www.instagram.com/lashes_nails_a.c/",
+        "tiktok_handle": "@angelica.castrillon_",
+        "tiktok_url": "https://www.tiktok.com/@angelica.castrillon_",
+    },
+    "specialist": {
+        "name": "Angélica Castrillón",
+        "title": "Master Nail Artist & Beauty Specialist",
+        "bio": "Especialista certificada en estética de uñas y mirada con más de 5 años de experiencia, brindando atención personalizada y acabados de salón de alta duración.",
+        "quote": "Manos y mirada que enamoran.",
+    },
+    "booking": {
+        "code_prefix": "AC-",
+        "currency": "COP",
+        "admin_mfa_issuer": "AC Luxury Aesthetics",
+        "admin_mfa_account": "angie",
+    },
+}
+
+STUDIO = {**_DEFAULT_STUDIO, **_SITE_DATA.get("studio", {})}
+if "specialist" in _SITE_DATA.get("studio", {}):
+    STUDIO["specialist"] = {**_DEFAULT_STUDIO["specialist"], **_SITE_DATA["studio"]["specialist"]}
 
 # Precio de referencia en COP. None = se muestra "$ X" en la web.
 PRECIO_X = None
