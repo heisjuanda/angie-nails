@@ -664,9 +664,10 @@ fieldset {
 }
 
 .hero-features .icon {
-  color: var(--accent);
+  color: var(--ink);
   width: 18px;
   height: 18px;
+  stroke-width: 1.6;
 }
 
 .hero-media {
@@ -1578,7 +1579,7 @@ fieldset {
   border-radius: 50%;
   background: var(--white);
   border: 1px solid var(--line);
-  color: var(--accent);
+  color: var(--ink);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1589,7 +1590,7 @@ fieldset {
 .detail-icon-wrap .icon {
   width: 17px;
   height: 17px;
-  stroke-width: 1.8;
+  stroke-width: 1.6;
 }
 
 .detail-title {
@@ -1630,7 +1631,8 @@ fieldset {
 }
 
 .appointment-badge-card .icon {
-  color: var(--accent);
+  color: var(--ink);
+  stroke-width: 1.6;
   flex-shrink: 0;
   margin-top: 2px;
 }
@@ -2177,9 +2179,9 @@ fieldset {
 .combo-group-head .icon {
   width: 15px;
   height: 15px;
-  color: var(--accent);
+  color: var(--ink);
   stroke: currentColor;
-  stroke-width: 1.7;
+  stroke-width: 1.6;
   flex-shrink: 0;
 }
 
@@ -3648,7 +3650,7 @@ fieldset {
   border-radius: 50%;
   background: var(--sand);
   border: 1px solid var(--line);
-  color: var(--accent);
+  color: var(--ink);
   margin-bottom: 12px;
 }
 
@@ -3656,7 +3658,7 @@ fieldset {
   width: 18px;
   height: 18px;
   stroke: currentColor;
-  stroke-width: 1.8;
+  stroke-width: 1.6;
 }
 
 .cuidados-pillar-title {
@@ -3759,7 +3761,7 @@ fieldset {
   border-radius: 50%;
   background: var(--sand);
   border: 1px solid var(--line);
-  color: var(--accent);
+  color: var(--ink);
   margin-bottom: 12px;
 }
 
@@ -3767,7 +3769,7 @@ fieldset {
   width: 17px;
   height: 17px;
   stroke: currentColor;
-  stroke-width: 1.8;
+  stroke-width: 1.6;
 }
 
 .cuidados-card-title {
@@ -3806,8 +3808,9 @@ fieldset {
 .cuidados-card-tip .icon {
   width: 14px;
   height: 14px;
+  color: var(--ink);
   stroke: currentColor;
-  stroke-width: 1.8;
+  stroke-width: 1.6;
   flex-shrink: 0;
   margin-top: 2px;
 }
@@ -3827,7 +3830,8 @@ fieldset {
   color: #7d2616;
 }
 
-.cuidados-card-alert .cuidados-card-tip {
+.cuidados-card-alert .cuidados-card-tip,
+.cuidados-card-alert .cuidados-card-tip .icon {
   border-color: #f0cdc5;
   color: #a4402c;
 }
@@ -3906,13 +3910,14 @@ fieldset {
 .cuidados-cta {
   margin-top: 40px;
   padding: clamp(28px, 5vw, 40px);
-  background: linear-gradient(135deg, var(--nude-1) 0%, var(--cream) 100%);
+  background: var(--white);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 24px;
+  box-shadow: 0 4px 24px rgba(31, 26, 23, .05);
 }
 
 .cuidados-cta-text .h2 {
@@ -4471,12 +4476,17 @@ fieldset {
   background: var(--white);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  padding: clamp(28px, 5vw, 44px);
+  padding: clamp(28px, 4.5vw, 40px);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 32px;
+  gap: 36px;
   box-shadow: 0 4px 24px rgba(31, 26, 23, .05);
+}
+
+.faq-escape-info {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .faq-escape-info .h3 {
@@ -4499,10 +4509,43 @@ fieldset {
 }
 
 .faq-escape-actions {
-  flex-shrink: 0;
+  flex: 0 0 auto;
+  max-width: 100%;
   display: flex;
-  gap: 14px;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.faq-escape-actions .btn {
+  width: 100%;
+}
+
+@media (max-width: 860px) {
+  .faq-escape-card {
+    flex-direction: column;
+    text-align: center;
+    padding: 28px 24px;
+    gap: 22px;
+  }
+
+  .faq-escape-info p {
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .faq-escape-actions {
+    width: 100%;
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 12px;
+  }
+
+  .faq-escape-actions .btn {
+    width: auto;
+    max-width: 100%;
+  }
 }
 
 @media (max-width: 768px) {
@@ -4607,18 +4650,18 @@ fieldset {
   }
 
   .faq-escape-card {
-    flex-direction: column;
-    text-align: center;
     padding: 26px 20px;
     gap: 20px;
   }
 
   .faq-escape-actions {
-    width: 100%;
-    justify-content: center;
+    flex-direction: column;
   }
 
   .faq-escape-actions .btn {
     width: 100%;
+    white-space: normal;
+    text-align: center;
+    padding: 10px 18px;
   }
 }
