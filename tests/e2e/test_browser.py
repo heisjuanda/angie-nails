@@ -404,6 +404,10 @@ def test_cuidados_and_faq_pages_interaction_and_csp(mobile):
 def test_portfolio_filter(desktop):
     page = desktop.page
     page.goto("/", wait_until="load")
+    items = page.locator(".portfolio-item")
+    assert items.count() == 8
+    assert all(it.get_attribute("role") is None for it in items.all())
+    assert page.locator(".portfolio-item > button.portfolio-trigger[type=button]").count() == 8
     page.click("[data-filter=cejas]")
     visible = page.locator(".portfolio-item:visible")
     assert visible.count() == 2

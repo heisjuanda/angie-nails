@@ -821,11 +821,17 @@ fieldset {
   display: none;
 }
 
-.portfolio-item {
+.portfolio-trigger {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: inherit;
   cursor: pointer;
 }
 
-.portfolio-item:focus-visible {
+.portfolio-trigger:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 4px;
   border-radius: var(--radius-lg);
@@ -835,11 +841,14 @@ fieldset {
   aspect-ratio: 4 / 5;
   justify-content: center;
   align-items: center;
-  cursor: zoom-in;
   transition: transform .3s ease, box-shadow .3s ease;
 }
 
-.portfolio-item:hover .ph {
+.portfolio-trigger .ph {
+  cursor: zoom-in;
+}
+
+.portfolio-trigger:hover .ph {
   transform: translateY(-3px);
   box-shadow: 0 10px 26px rgba(31, 26, 23, .12);
 }
@@ -872,8 +881,8 @@ fieldset {
   stroke-width: 2.2;
 }
 
-.portfolio-item:hover .ph-zoom-badge,
-.portfolio-item:focus-visible .ph-zoom-badge {
+.portfolio-trigger:hover .ph-zoom-badge,
+.portfolio-trigger:focus-visible .ph-zoom-badge {
   opacity: 1;
   transform: scale(1);
 }

@@ -407,7 +407,7 @@ let portfolioLightbox = null;
 function initPortfolio() {
   const grid = $("[data-portfolio-grid]");
   PORTFOLIO.forEach((item, i) => {
-    const media = el("div", { class: `ph tone-${(i % 4) + 1}` });
+    const media = el("span", { class: `ph tone-${(i % 4) + 1}` });
     if (item.src) {
       const basePath = item.src.replace(/\.(avif|webp|jpg|jpeg|png)$/i, "");
       const altText = `${item.title} · ${CATEGORY_LABEL[item.category]}`;
@@ -444,33 +444,29 @@ function initPortfolio() {
       media.innerHTML = PHOTO_ICON;
     }
 
+    const caption = el("span", { class: "portfolio-caption" }, [
+      el("span", { text: item.src ? item.title : `[${item.title}]` }),
+      el("span", { text: CATEGORY_LABEL[item.category] }),
+    ]);
+
+    let content = [media, caption];
+    if (item.src) {
+      const trigger = el("button", {
+        class: "portfolio-trigger",
+        type: "button",
+        "aria-label": `Ver ampliación de ${item.title} (${CATEGORY_LABEL[item.category]})`,
+      }, [media, caption]);
+      trigger.addEventListener("click", () => {
+        if (!portfolioLightbox) portfolioLightbox = createPortfolioLightbox();
+        portfolioLightbox.open(i);
+      });
+      content = [trigger];
+    }
+
     const card = el("li", {
       class: "portfolio-item",
       "data-category": item.category,
-      tabindex: item.src ? "0" : "-1",
-      role: item.src ? "button" : "listitem",
-      "aria-label": item.src ? `Ver ampliación de ${item.title} (${CATEGORY_LABEL[item.category]})` : item.title,
-    }, [
-      media,
-      el("p", { class: "portfolio-caption" }, [
-        el("span", { text: item.src ? item.title : `[${item.title}]` }),
-        el("span", { text: CATEGORY_LABEL[item.category] }),
-      ]),
-    ]);
-
-    if (item.src) {
-      const openModal = () => {
-        if (!portfolioLightbox) portfolioLightbox = createPortfolioLightbox();
-        portfolioLightbox.open(i);
-      };
-      card.addEventListener("click", openModal);
-      card.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          openModal();
-        }
-      });
-    }
+    }, content);
 
     grid.append(card);
   });
