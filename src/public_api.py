@@ -2,8 +2,6 @@ import json
 import traceback
 from datetime import date, timedelta
 
-from workers import fetch
-
 import availability
 import config
 import db
@@ -15,17 +13,31 @@ from validation import ValidationError, validate_booking
 TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 
 
+def _config_service(s: dict) -> dict:
+    if s.get("components"):
+        discount = int(s.get("discount_cop") or 0)
+        return {
+            **s,
+            "price_label": None,
+            "discount_label": f"Ahorras {messages.format_price(discount)}" if discount > 0 else "",
+        }
+    return {**s, "price_label": messages.format_price(s["price"])}
+
+
 def get_config(env):
     today = availability.now_local().date()
     first, last = availability.booking_window(today)
     return json_response(
         {
             "categories": config.CATEGORIES,
-            "services": [{**s, "price_label": messages.format_price(s["price"])} for s in config.ALL_SERVICES],
+            "services": [_config_service(s) for s in config.ALL_SERVICES],
             "open_weekdays": [d for d, spans in config.BUSINESS_HOURS.items() if spans],
             # Horario por día de la semana en la convención de JS (0 = domingo).
             "hours": {str((d + 1) % 7): spans for d, spans in config.BUSINESS_HOURS.items() if spans},
             "slot_step_min": config.SLOT_STEP_MIN,
+            "booking_window_days": config.BOOKING_WINDOW_DAYS,
+            "admin_max_range_days": config.ADMIN_MAX_RANGE_DAYS,
+            "min_combo_duration_min": config.MIN_COMBO_DURATION_MIN,
             "window": {"first": first.isoformat(), "last": last.isoformat()},
             "whatsapp": config.WHATSAPP,
             "studio": config.STUDIO,
@@ -86,8 +98,14 @@ def created_payload(record: dict, service: dict, b: dict, status: str = "pending
 
 
 def replay_response(row):
-    if row["status"] in ("cancelled", "completed"):
-        return error(409, "Esa cita ya no está activa. Escríbenos por WhatsApp y la volvemos a agendar.")
+    if row["status"] in ("cancelled", "completed") or row.get("expired"):
+        return error(
+            409,
+            "Esa cita ya no está activa. Escríbenos por WhatsApp y la volvemos a agendar.",
+            whatsapp_url=messages.whatsapp_url(
+                f"Hola ✨ Mi cita {row['code']} ya no está activa y quiero volver a agendarla."
+            ),
+        )
     record = {
         "code": row["code"],
         "service_name": row["service_name"],
@@ -193,6 +211,8 @@ async def verify_turnstile(env, token, request) -> bool:
         return False
     if not token or not isinstance(token, str) or len(token) > 2048:
         return False
+    from workers import fetch
+
     resp = await fetch(
         TURNSTILE_VERIFY_URL,
         method="POST",

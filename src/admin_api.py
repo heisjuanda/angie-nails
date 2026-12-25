@@ -1,13 +1,14 @@
+import asyncio
 from datetime import date, timedelta
 
 import admin_logic
 import auth
 import availability
+import config
 import db
 import mfa
 from responses import client_ip, error, json_cookies_response, json_response, read_json
 
-MAX_RANGE_DAYS = 120
 PAGE_SIZE = 25
 MAX_PAGE_SIZE = 500
 
@@ -37,7 +38,7 @@ def _date_range(qs: dict, default_back: int, default_forward: int) -> tuple[date
     today = availability.now_local().date()
     first = date.fromisoformat((qs.get("from") or [(today - timedelta(days=default_back)).isoformat()])[0])
     last = date.fromisoformat((qs.get("to") or [(today + timedelta(days=default_forward)).isoformat()])[0])
-    if last < first or (last - first).days > MAX_RANGE_DAYS:
+    if last < first or (last - first).days > config.ADMIN_MAX_RANGE_DAYS:
         raise ValueError("rango")
     return first, last
 
@@ -134,7 +135,8 @@ def session(authenticated: bool):
 
 async def list_bookings(env, qs: dict):
     try:
-        first, last = _date_range(qs, default_back=1, default_forward=30)
+        default_forward = max(0, min(config.BOOKING_WINDOW_DAYS - 1, config.ADMIN_MAX_RANGE_DAYS - 1))
+        first, last = _date_range(qs, default_back=1, default_forward=default_forward)
     except ValueError:
         return error(400, "Rango de fechas inválido.")
     try:
@@ -144,14 +146,18 @@ async def list_bookings(env, qs: dict):
     status = (qs.get("status") or [None])[0]
     if status and status not in admin_logic.TRANSITIONS:
         return error(400, "Estado inválido.")
-    rows = await db.list_bookings(env.DB, first, last, status,
-                                  limit=per_page, offset=(page - 1) * per_page)
-    total = await db.count_bookings(env.DB, first, last, status)
-    stats = await db.booking_stats(env.DB, availability.now_local().date())
+    rows, total, stats, revenue = await asyncio.gather(
+        db.list_bookings(env.DB, first, last, status,
+                         limit=per_page, offset=(page - 1) * per_page),
+        db.count_bookings(env.DB, first, last, status),
+        db.booking_stats(env.DB, availability.now_local().date()),
+        db.booking_revenue(env.DB, first, last),
+    )
     return json_response({
         "from": first.isoformat(),
         "to": last.isoformat(),
         "stats": stats,
+        "revenue": revenue,
         "total": total,
         "page": page,
         "per_page": per_page,
@@ -211,7 +217,7 @@ async def update_booking(env, request, code: str):
 
 async def list_blocks(env, qs: dict):
     try:
-        first, last = _date_range(qs, default_back=0, default_forward=60)
+        first, last = _date_range(qs, default_back=0, default_forward=config.ADMIN_MAX_RANGE_DAYS)
     except ValueError:
         return error(400, "Rango de fechas inválido.")
     rows = await db.list_blocks(env.DB, first, last)
@@ -220,8 +226,8 @@ async def list_blocks(env, qs: dict):
             "id": r["id"],
             "date": r["date"],
             "start": availability.to_hhmm(int(r["start_min"])),
-            "end": availability.to_hhmm(int(r["end_min"])) if int(r["end_min"]) < 1440 else "24:00",
-            "all_day": int(r["start_min"]) == 0 and int(r["end_min"]) >= 1440,
+            "end": availability.to_hhmm(int(r["end_min"])) if int(r["end_min"]) < config.DAY_MINUTES else "24:00",
+            "all_day": int(r["start_min"]) == 0 and int(r["end_min"]) >= config.DAY_MINUTES,
             "reason": r["reason"],
         }
         for r in rows

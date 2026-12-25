@@ -6,6 +6,7 @@ from datetime import date
 import availability
 import config
 import messages
+from validation import TIME_RE
 
 # Cambios de estado permitidos para una cita.
 TRANSITIONS = {
@@ -22,8 +23,7 @@ STATUS_LABEL = {
     "completed": "Completada",
 }
 
-CODE_RE = re.compile(r"^[A-Z]{2,4}-[A-Z0-9]{5}$")
-_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+CODE_RE = re.compile(rf"^[A-Z]{{2,4}}-[A-Z0-9]{{{config.CODE_SUFFIX_LEN}}}$")
 
 
 class AdminError(Exception):
@@ -36,7 +36,7 @@ def can_transition(current: str, new: str) -> bool:
     return new in TRANSITIONS.get(current, set())
 
 
-def parse_block(data: dict) -> dict:
+def parse_block(data: dict, now=None) -> dict:
     """Valida un bloqueo de agenda. Devuelve {date, start_min, end_min, reason}."""
     if not isinstance(data, dict):
         raise AdminError("Solicitud inválida.", 400)
@@ -45,17 +45,23 @@ def parse_block(data: dict) -> dict:
     except ValueError:
         raise AdminError("Elige una fecha válida.")
 
+    today = (availability.now_local() if now is None else now).date()
+    if day < today:
+        raise AdminError("La fecha no puede ser en el pasado.")
+    if (day - today).days > config.ADMIN_MAX_RANGE_DAYS:
+        raise AdminError("La fecha está fuera del rango permitido.")
+
     if data.get("all_day"):
-        start, end = 0, 24 * 60
+        start, end = 0, config.DAY_MINUTES
     else:
         s, e = str(data.get("start", "")), str(data.get("end", ""))
-        if not (_TIME_RE.match(s) and _TIME_RE.match(e)):
+        if not (TIME_RE.match(s) and TIME_RE.match(e)):
             raise AdminError("Escribe hora de inicio y fin (HH:MM).")
         start, end = availability.to_minutes(s), availability.to_minutes(e)
         if end <= start:
             raise AdminError("La hora de fin debe ser posterior a la de inicio.")
 
-    reason = " ".join(str(data.get("reason") or "").split())[:120]
+    reason = " ".join(str(data.get("reason") or "").split())[: config.BLOCK_REASON_MAX_LEN]
     return {"date": day, "start_min": start, "end_min": end, "reason": reason}
 
 
@@ -111,7 +117,7 @@ def parse_booking_edit(data: dict, row: dict, now=None) -> dict:
             raise AdminError("Elige una fecha válida.")
         if target_date < today:
             raise AdminError("La fecha no puede ser en el pasado.")
-        if (target_date - today).days > 120:
+        if (target_date - today).days > config.ADMIN_MAX_RANGE_DAYS:
             raise AdminError("La fecha está fuera del rango permitido.")
         out["date"] = target_date.isoformat()
 
@@ -120,7 +126,7 @@ def parse_booking_edit(data: dict, row: dict, now=None) -> dict:
 
     if "time" in data:
         time = str(data.get("time") or "")
-        if not _TIME_RE.match(time):
+        if not TIME_RE.match(time):
             raise AdminError("Elige una hora válida.")
         start_min = availability.to_minutes(time)
         out["start_min"] = start_min

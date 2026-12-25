@@ -40,8 +40,9 @@ def booking_whatsapp_text(b: dict) -> str:
     return "\n".join(lines)
 
 
-def whatsapp_url(text: str, number: str = config.WHATSAPP) -> str:
-    return f"https://wa.me/{number}?text={quote(text)}"
+def whatsapp_url(text: str, number: str | None = None) -> str:
+    dest = config.WHATSAPP if number is None else number
+    return f"https://wa.me/{dest}?text={quote(text)}"
 
 
 # Topes de la agenda. Todos devuelven 429 y ofrecen WhatsApp, porque un tope tiene que

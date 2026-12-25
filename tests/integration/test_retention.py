@@ -23,7 +23,7 @@ def test_purge_removes_only_rows_older_than_retention(server, api, free_day):
     )
     server.sql(
         "INSERT INTO blocked_slots (date, start_min, end_min, reason) VALUES "
-        f"('{old}', 0, 1440, 'viejo'), ('{recent}', 0, 1440, 'nuevo')"
+        f"('{old}', 0, {config.DAY_MINUTES}, 'viejo'), ('{recent}', 0, {config.DAY_MINUTES}, 'nuevo')"
     )
     r = api.post("/api/bookings", json=booking_payload(free_day, "08:00"))
     assert r.status_code == 201, r.text

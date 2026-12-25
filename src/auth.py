@@ -36,18 +36,22 @@ def password_matches(given: str, expected: str) -> bool:
 
 
 def create_token(
-    session_secret: str, admin_password: str, now: float | None = None, ttl_s: int = SESSION_TTL_S,
+    session_secret: str, admin_password: str, now: float | None = None,
+    ttl_s: int = SESSION_TTL_S, purpose: str = "session",
 ) -> str:
     now = time.time() if now is None else now
     payload = _b64e(json.dumps(
-        {"exp": int(now) + ttl_s, "sid": secrets.token_hex(16)},
+        {"exp": int(now) + ttl_s, "sid": secrets.token_hex(16), "typ": purpose},
         separators=(",", ":"),
     ).encode())
     sig = _b64e(hmac.new(_key(session_secret, admin_password), payload.encode(), hashlib.sha256).digest())
     return f"{payload}.{sig}"
 
 
-def verify_token(token: str | None, session_secret: str, admin_password: str, now: float | None = None) -> bool:
+def verify_token(
+    token: str | None, session_secret: str, admin_password: str,
+    now: float | None = None, purpose: str = "session",
+) -> bool:
     if not token or token.count(".") != 1 or not session_secret or not admin_password:
         return False
     payload, sig = token.split(".")
@@ -55,7 +59,10 @@ def verify_token(token: str | None, session_secret: str, admin_password: str, no
     if not hmac.compare_digest(sig, expected):
         return False
     try:
-        exp = int(json.loads(_b64d(payload))["exp"])
+        claims = json.loads(_b64d(payload))
+        if not isinstance(claims, dict) or claims.get("typ") != purpose:
+            return False
+        exp = int(claims["exp"])
     except (ValueError, KeyError, TypeError):
         return False
     return (time.time() if now is None else now) < exp
@@ -74,11 +81,11 @@ def token_claims(token: str | None) -> dict:
 def create_mfa_ticket(session_secret: str, admin_password: str, now: float | None = None) -> str:
     """Ticket de un solo paso: certifica que la contraseña fue correcta y
     da MFA_TTL_S para completar el segundo factor."""
-    return create_token(session_secret, admin_password, now, ttl_s=MFA_TTL_S)
+    return create_token(session_secret, admin_password, now, ttl_s=MFA_TTL_S, purpose="mfa")
 
 
 def verify_mfa_ticket(token: str | None, session_secret: str, admin_password: str, now: float | None = None) -> bool:
-    return verify_token(token, session_secret, admin_password, now)
+    return verify_token(token, session_secret, admin_password, now, purpose="mfa")
 
 
 def read_cookie(header: str | None, name: str = COOKIE_NAME) -> str | None:

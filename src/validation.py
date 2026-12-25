@@ -5,7 +5,7 @@ import config
 
 MAX_LEN = {"name": 80, "notes": 500}
 
-_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _FORM_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 
 
@@ -56,7 +56,7 @@ def validate_booking(data: dict) -> dict:
         errors["date"] = "Elige una fecha."
 
     time = str(data.get("time", ""))
-    if not _TIME_RE.match(time):
+    if not TIME_RE.match(time):
         errors["time"] = "Elige una hora."
     out["time"] = time
 

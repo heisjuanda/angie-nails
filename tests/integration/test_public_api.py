@@ -7,6 +7,8 @@ import pytest
 
 import availability
 import config
+import messages
+import responses
 from helpers import TEST_WINDOW_DAYS, booking_payload, expire_booking, form_token, seed_attempts, slots_of
 
 pytestmark = pytest.mark.integration
@@ -28,7 +30,12 @@ def test_config_shape(api):
     data = r.json()
     assert {c["id"] for c in data["categories"]} == {"combos", "unas", "cejas", "pestanas"}
     assert len(data["services"]) == len(config.ALL_SERVICES)
-    assert all(s["price_label"].startswith("$ ") for s in data["services"])
+    for s in data["services"]:
+        if s.get("components"):
+            assert s["price"] is None and s["price_label"] is None
+            assert s["discount_label"].startswith("Ahorras $ ")
+        else:
+            assert s["price_label"].startswith("$ ")
     assert 6 not in data["open_weekdays"]
     assert data["turnstile_site_key"]
     # Horario por día en la convención de JS (0 = domingo); el domingo no tiene agenda.
@@ -38,7 +45,10 @@ def test_config_shape(api):
     }
     assert "0" not in data["hours"]
     assert data["slot_step_min"] == config.SLOT_STEP_MIN
+    assert data["admin_max_range_days"] == config.ADMIN_MAX_RANGE_DAYS
+    assert data["min_combo_duration_min"] == config.MIN_COMBO_DURATION_MIN
     # La ventana la fija el entorno del Worker (TEST_WINDOW_DAYS), no el config local.
+    assert data["booking_window_days"] == TEST_WINDOW_DAYS
     today = availability.now_local().date()
     last = today + timedelta(days=TEST_WINDOW_DAYS - 1)
     assert data["window"] == {"first": today.isoformat(), "last": last.isoformat()}
@@ -46,21 +56,16 @@ def test_config_shape(api):
 
 def test_api_responses_are_not_cached(api):
     r = api.get("/api/availability", params={"service": "lifting"})
-    assert r.headers["cache-control"] == "no-store"
-    assert r.headers["x-content-type-options"] == "nosniff"
-    assert r.headers["strict-transport-security"] == "max-age=31536000"
-    assert r.headers["x-frame-options"] == "DENY"
-    assert r.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+    for key, val in responses.BASE_HEADERS.items():
+        assert r.headers[key] == val
 
 
 def test_api_security_headers_on_cookie_responses(api):
     r = api.post("/api/admin/logout")
     assert r.status_code == 200
     assert "set-cookie" in r.headers
-    assert r.headers["x-content-type-options"] == "nosniff"
-    assert r.headers["strict-transport-security"] == "max-age=31536000"
-    assert r.headers["x-frame-options"] == "DENY"
-    assert r.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+    for key, val in responses.BASE_HEADERS.items():
+        assert r.headers[key] == val
 
 
 def test_public_cors_preflight_and_actual_headers(server):
@@ -71,11 +76,8 @@ def test_public_cors_preflight_and_actual_headers(server):
         assert r_ok.headers["access-control-allow-origin"] == "http://127.0.0.1:5173"
         assert r_ok.headers["access-control-allow-credentials"] == "true"
         assert "POST" in r_ok.headers["access-control-allow-methods"]
-        assert r_ok.headers["cache-control"] == "no-store"
-        assert r_ok.headers["x-content-type-options"] == "nosniff"
-        assert r_ok.headers["strict-transport-security"] == "max-age=31536000"
-        assert r_ok.headers["x-frame-options"] == "DENY"
-        assert r_ok.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+        for key, val in responses.BASE_HEADERS.items():
+            assert r_ok.headers[key] == val
 
         # Preflight rechazado para origen externo no autorizado
         r_bad = c.options("/api/bookings", headers={"origin": "https://evil.example"})
@@ -138,35 +140,45 @@ def test_availability_bad_params(api, params):
 #  booking
 
 def test_booking_happy_path_and_occupies_its_slot(api, free_day):
+    svc = config.SERVICES_BY_ID["semipermanente"]
+    dur = svc["duration"]
+    step = config.SLOT_STEP_MIN
+    start_min = availability.to_minutes("08:00")
+
     r = api.post("/api/bookings", json=booking_payload(free_day, "08:00"))
     assert r.status_code == 201, r.text
     body = r.json()
     assert body["status"] == "pending"
-    assert body["code"].startswith("AC-") and len(body["code"]) == 8
+    assert body["code"].startswith(config.CODE_PREFIX)
+    assert len(body["code"]) == len(config.CODE_PREFIX) + config.CODE_SUFFIX_LEN
     assert body["summary"]["time"] == "8:00 a. m."
-    assert body["summary"]["price"] == "$ X"
+    assert body["summary"]["price"] == messages.format_price(svc["price"])
     text = unquote(body["whatsapp_url"])
     assert body["whatsapp_url"].startswith(f"https://wa.me/{config.WHATSAPP}?text=")
-    assert body["code"] in text and "Semipermanente" in text
+    assert body["code"] in text and svc["name"] in text
 
-    # 08:00 + 90 min = ocupado hasta 09:30.
     slots = slots_of(api, free_day)
-    assert not any(slots[t] for t in ["08:00", "08:30", "09:00"])
-    assert slots["09:30"]
+    blocked_times = [availability.to_hhmm(m) for m in range(start_min, start_min + dur, step)]
+    next_min = ((start_min + dur + step - 1) // step) * step
+    next_time = availability.to_hhmm(next_min)
+    assert not any(slots[t] for t in blocked_times)
+    assert slots[next_time]
 
     # Mismo horario → 409.
     assert api.post("/api/bookings", json=booking_payload(free_day, "08:00")).status_code == 409
     # Justo después → se puede.
-    assert api.post("/api/bookings", json=booking_payload(free_day, "09:30")).status_code == 201
-    # La nueva cita de 09:30 ocupa hasta 11:00.
-    assert not slots_of(api, free_day)["10:30"]
-    assert slots_of(api, free_day)["11:00"]
+    assert api.post("/api/bookings", json=booking_payload(free_day, next_time)).status_code == 201
+    after_second = ((next_min + dur + step - 1) // step) * step
+    slots2 = slots_of(api, free_day)
+    assert not slots2[availability.to_hhmm(after_second - step)]
+    assert slots2[availability.to_hhmm(after_second)]
 
 
 def test_combo_books_as_one_slot_and_blocks_its_own_duration(api, server, free_day):
-    """Un combo es un servicio más: una fila, su duración y su traslado."""
-    combo = config.SERVICES_BY_ID["combo-unas-cejas"]
-    assert combo["duration"] == config.DURACION_COMBO_X
+    """Un combo es un servicio más: una fila y su duración calculada."""
+    combo1 = config.resolve_service("combo-unas-cejas:semipermanente+diseno-cejas")
+    dur1 = combo1["duration"]
+    step = config.SLOT_STEP_MIN
 
     # Sin sub-servicios elegidos se rechaza con 422.
     r_bare = api.post("/api/bookings", json=booking_payload(free_day, "08:00", service="combo-unas-cejas"))
@@ -175,73 +187,74 @@ def test_combo_books_as_one_slot_and_blocks_its_own_duration(api, server, free_d
 
     r = api.post(
         "/api/bookings",
-        json=booking_payload(free_day, "08:00", service="combo-unas-cejas:semipermanente+diseno-cejas"),
+        json=booking_payload(free_day, "08:00", service=combo1["id"]),
     )
     assert r.status_code == 201, r.text
-    expected_first = "Combo Uñas + Cejas (Semipermanente + Diseño de cejas)"
-    assert r.json()["summary"]["service"] == expected_first
+    assert r.json()["summary"]["service"] == combo1["name"]
     assert "Combo Uñas + Cejas" in unquote(r.json()["whatsapp_url"])
 
     row = server.sql(
         "SELECT service_id, service_name, duration_min, start_min, end_min, busy_until_min FROM bookings "
         f"WHERE date = '{free_day.isoformat()}' AND start_min = 480"
     )[0]
-    assert row["service_id"] == "combo-unas-cejas:semipermanente+diseno-cejas"
-    assert row["service_name"] == expected_first
-    assert row["duration_min"] == config.DURACION_COMBO_X
-    assert row["end_min"] == 480 + config.DURACION_COMBO_X
-    assert row["busy_until_min"] == 480 + config.DURACION_COMBO_X
+    assert row["service_id"] == combo1["id"]
+    assert row["service_name"] == combo1["name"]
+    assert row["duration_min"] == dur1
+    assert row["end_min"] == 480 + dur1
+    assert row["busy_until_min"] == 480 + dur1
 
-    # 08:00 + 150 = ocupado hasta 10:30; el primer hueco libre es 10:30.
+    next_min = ((480 + dur1 + step - 1) // step) * step
+    next_time = availability.to_hhmm(next_min)
     slots = slots_of(api, free_day, service="combo-unas-cejas")
-    assert not any(slots[t] for t in ["08:00", "08:30", "09:00", "09:30", "10:00"])
-    assert slots["10:30"]
+    assert not any(slots[availability.to_hhmm(m)] for m in range(480, next_min, step))
+    assert slots[next_time]
 
     # Y con combo_selections también guarda el ID compuesto y el nombre detallado
-    payload = booking_payload(free_day, "10:30", service="combo-unas-cejas", phone="300 987 6543")
+    combo2 = config.resolve_service("combo-unas-cejas", {"unas": "acrilicas", "cejas": "laminado-cejas"})
+    payload = booking_payload(free_day, next_time, service="combo-unas-cejas", phone="300 987 6543")
     payload["combo_selections"] = {"unas": "acrilicas", "cejas": "laminado-cejas"}
     r2 = api.post("/api/bookings", json=payload)
     assert r2.status_code == 201, r2.text
-    expected_name = "Combo Uñas + Cejas (Uñas acrílicas + Laminado de cejas)"
-    assert r2.json()["summary"]["service"] == expected_name
+    assert r2.json()["summary"]["service"] == combo2["name"]
     row2 = server.sql(
         "SELECT service_id, service_name, duration_min FROM bookings "
-        f"WHERE date = '{free_day.isoformat()}' AND start_min = 630"
+        f"WHERE date = '{free_day.isoformat()}' AND start_min = {next_min}"
     )[0]
-    assert row2["service_id"] == "combo-unas-cejas:acrilicas+laminado-cejas"
-    assert row2["service_name"] == expected_name
-    assert row2["duration_min"] == config.DURACION_COMBO_X
+    assert row2["service_id"] == combo2["id"]
+    assert row2["service_name"] == combo2["name"]
+    assert row2["duration_min"] == combo2["duration"]
 
 
 def test_long_combo_offers_slots_until_closing_and_blocks_them(api, free_day):
-    assert config.SERVICES_BY_ID["combo-triple"]["duration"] == config.DURACION_TRIPLE_X
+    combo = config.resolve_service("combo-triple:semipermanente+diseno-cejas+pelo-a-pelo")
+    dur = combo["duration"]
+    close_min = availability.to_minutes(config.HORA_FIN_X)
+    last_slot = availability.to_hhmm(close_min - config.SLOT_STEP_MIN)
 
-    slots = slots_of(api, free_day, service="combo-triple")
-    assert slots["08:00"]
-    assert slots["14:30"]
-    assert slots["17:30"]
-    assert "18:00" not in slots
+    slots = slots_of(api, free_day, service=combo["id"])
+    assert slots[config.HORA_INICIO_X]
+    assert slots[last_slot]
+    assert config.HORA_FIN_X not in slots
 
+    start_min = availability.to_minutes("14:00")
     r = api.post(
         "/api/bookings",
-        json=booking_payload(
-            free_day,
-            "14:00",
-            service="combo-triple:semipermanente+diseno-cejas+pelo-a-pelo",
-        ),
+        json=booking_payload(free_day, "14:00", service=combo["id"]),
     )
     assert r.status_code == 201, r.text
 
-    slots = slots_of(api, free_day, service="combo-triple")
-    assert not any(slots[t] for t in ["11:00", "12:00", "14:00", "15:00", "16:00", "17:00"])
-    assert slots["09:30"]
-    assert slots["10:30"]
-    assert slots["17:30"]
+    slots = slots_of(api, free_day, service=combo["id"])
+    for t, avail in slots.items():
+        m = availability.to_minutes(t)
+        expected = not availability.overlaps(m, m + dur, start_min, start_min + dur)
+        assert avail is expected, f"slot {t} esperado={expected}"
 
+    simple_dur = config.SERVICES_BY_ID["semipermanente"]["duration"]
     simple = slots_of(api, free_day)
-    assert simple["11:30"]
-    assert simple["12:30"]
-    assert not simple["13:00"]
+    for t, avail in simple.items():
+        m = availability.to_minutes(t)
+        expected = not availability.overlaps(m, m + simple_dur, start_min, start_min + dur)
+        assert avail is expected, f"simple slot {t} esperado={expected}"
 
 
 def test_concurrent_bookings_same_slot_only_one_wins(server, free_day):
@@ -405,6 +418,16 @@ def test_replay_of_a_cancelled_booking_does_not_resurrect_it(api, server, admin,
     assert r.status_code == 409
     row = server.sql(f"SELECT status FROM bookings WHERE code = '{code}'")[0]
     assert row["status"] == "cancelled"
+
+
+def test_replay_of_an_expired_booking_returns_409(api, server, free_day):
+    payload = booking_payload(free_day, "08:00")
+    created = api.post("/api/bookings", json=payload)
+    assert created.status_code == 201
+    expire_booking(server, created.json()["code"])
+
+    r = api.post("/api/bookings", json=payload)
+    assert r.status_code == 409
 
 
 def test_concurrent_requests_with_one_key_create_one_booking(server, free_day):

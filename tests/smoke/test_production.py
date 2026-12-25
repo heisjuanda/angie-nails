@@ -11,12 +11,13 @@ from pathlib import Path
 import httpx
 import pytest
 
+import cors
 import mfa
 from helpers import booking_payload
 
 pytestmark = pytest.mark.smoke
 
-BASE = os.environ.get("PROD_URL", "https://ac-luxury-aesthetics.heisjuanda.workers.dev").rstrip("/")
+BASE = os.environ.get("PROD_URL", cors.DEFAULT_WORKER_ORIGIN).rstrip("/")
 SECRETS = Path(__file__).resolve().parents[2] / ".secrets.production.local"
 
 

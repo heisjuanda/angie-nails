@@ -254,6 +254,60 @@
   cursor: pointer;
 }
 
+.revenue {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 16px;
+  padding: 18px 20px;
+  margin-bottom: 20px;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.revenue-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.revenue-metric.is-projected {
+  padding-left: 18px;
+  border-left: 1px solid var(--line);
+}
+
+.revenue-kicker {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.revenue-metric.is-projected .revenue-kicker {
+  color: var(--ink-soft);
+}
+
+.revenue-amount {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 36px;
+  line-height: 1.05;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.revenue-metric.is-projected .revenue-amount {
+  font-size: 28px;
+  color: var(--ink-soft);
+}
+
+.revenue-meta {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
 .toast {
   display: flex;
   flex-wrap: wrap;
@@ -554,6 +608,27 @@
     line-height: 1.25;
   }
 
+  .revenue {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    padding: 16px;
+  }
+
+  .revenue-metric.is-projected {
+    padding-left: 0;
+    padding-top: 12px;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .revenue-amount {
+    font-size: 32px;
+  }
+
+  .revenue-metric.is-projected .revenue-amount {
+    font-size: 24px;
+  }
+
   .booking-card {
     grid-template-columns: 1fr;
     gap: 10px;
@@ -809,6 +884,15 @@
   font-size: 13.5px;
   padding: 0 30px 0 11px;
   background-position: right 9px center;
+}
+
+.edit-combo-total {
+  margin: 2px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
 }
 
 .edit-row-2 {

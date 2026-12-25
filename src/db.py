@@ -11,7 +11,7 @@ def _active(alias: str = "") -> str:
     return (
         f"({p}status = 'confirmed' OR ({p}status = 'pending' AND ("
         f"{p}created_at > datetime('now', '-{int(config.PENDING_TTL_HOURS)} hours')"
-        f" AND {inicio} > datetime('now', '-5 hours'))))"
+        f" AND {inicio} > datetime('now', '{int(config.TZ_OFFSET_HOURS)} hours'))))"
     )
 
 
@@ -19,7 +19,7 @@ _CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
 def new_code() -> str:
-    return f"{config.CODE_PREFIX}" + "".join(secrets.choice(_CODE_ALPHABET) for _ in range(5))
+    return f"{config.CODE_PREFIX}" + "".join(secrets.choice(_CODE_ALPHABET) for _ in range(config.CODE_SUFFIX_LEN))
 
 
 #  público
@@ -79,7 +79,8 @@ async def insert_booking_if_free(db, b: dict) -> bool:
 
 #  admin
 
-_BOOKING_COLUMNS = f"""
+def _booking_columns() -> str:
+    return f"""
     code, service_id, service_name, category, price, duration_min, date, start_min, end_min,
     customer_name, phone, neighborhood, address, notes, status, created_at,
     (status = 'pending' AND NOT {_active()}) AS expired
@@ -90,7 +91,7 @@ async def list_bookings(
     db, first: date, last: date, status: str | None = None,
     limit: int = 500, offset: int = 0,
 ) -> list[dict]:
-    sql = f"SELECT {_BOOKING_COLUMNS} FROM bookings WHERE date BETWEEN ?1 AND ?2"
+    sql = f"SELECT {_booking_columns()} FROM bookings WHERE date BETWEEN ?1 AND ?2"
     params: list = [first.isoformat(), last.isoformat()]
     if status:
         sql += " AND status = ?3"
@@ -112,7 +113,7 @@ async def count_bookings(db, first: date, last: date, status: str | None = None)
 
 
 async def get_booking(db, code: str):
-    return await db.prepare(f"SELECT {_BOOKING_COLUMNS} FROM bookings WHERE code = ?1").bind(code).first()
+    return await db.prepare(f"SELECT {_booking_columns()} FROM bookings WHERE code = ?1").bind(code).first()
 
 
 async def booking_stats(db, today: date) -> dict:
@@ -132,9 +133,29 @@ async def booking_stats(db, today: date) -> dict:
     }
 
 
+async def booking_revenue(db, first: date, last: date) -> dict:
+    row = await db.prepare(
+        """
+        SELECT
+          COALESCE(SUM(CASE WHEN status = 'completed' THEN price END), 0) AS completed,
+          COALESCE(SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), 0) AS completed_count,
+          COALESCE(SUM(CASE WHEN status = 'confirmed' THEN price END), 0) AS confirmed,
+          COALESCE(SUM(CASE WHEN status = 'confirmed' THEN 1 ELSE 0 END), 0) AS confirmed_count
+        FROM bookings
+        WHERE date BETWEEN ?1 AND ?2 AND status IN ('completed', 'confirmed')
+        """
+    ).bind(first.isoformat(), last.isoformat()).first()
+    return {
+        "completed": int(row["completed"]),
+        "completed_count": int(row["completed_count"]),
+        "confirmed": int(row["confirmed"]),
+        "confirmed_count": int(row["confirmed_count"]),
+    }
+
+
 async def get_booking_by_form_token(db, token: str):
     return await db.prepare(
-        f"SELECT {_BOOKING_COLUMNS} FROM bookings WHERE form_token = ?1"
+        f"SELECT {_booking_columns()} FROM bookings WHERE form_token = ?1"
     ).bind(token).first()
 
 
@@ -312,15 +333,17 @@ async def record_booking_attempt(db, ip: str, phone: str) -> None:
     ).run()
 
 
-async def purge_old_bookings(db, retention_days: int = config.RETENTION_DAYS) -> int:
+async def purge_old_bookings(db, retention_days: int | None = None) -> int:
+    days = config.RETENTION_DAYS if retention_days is None else retention_days
     res = await db.prepare(
-        f"DELETE FROM bookings WHERE date < date('now', '-5 hours', '-{int(retention_days)} days')"
+        f"DELETE FROM bookings WHERE date < date('now', '{int(config.TZ_OFFSET_HOURS)} hours', '-{int(days)} days')"
     ).run()
     return int(res.meta.changes)
 
 
-async def purge_old_blocks(db, retention_days: int = config.RETENTION_DAYS) -> int:
+async def purge_old_blocks(db, retention_days: int | None = None) -> int:
+    days = config.RETENTION_DAYS if retention_days is None else retention_days
     res = await db.prepare(
-        f"DELETE FROM blocked_slots WHERE date < date('now', '-5 hours', '-{int(retention_days)} days')"
+        f"DELETE FROM blocked_slots WHERE date < date('now', '{int(config.TZ_OFFSET_HOURS)} hours', '-{int(days)} days')"
     ).run()
     return int(res.meta.changes)

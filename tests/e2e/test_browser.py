@@ -1,14 +1,19 @@
 import asyncio
+from datetime import timedelta
 import re
 import time
 import urllib.parse
 
 import pytest
 
+import auth
+import availability
 import config
 import messages
 import mfa
 from helpers import booking_payload
+
+_CODE_RE = rf"{re.escape(config.CODE_PREFIX)}[A-Z0-9]{{{config.CODE_SUFFIX_LEN}}}"
 
 pytestmark = pytest.mark.e2e
 
@@ -141,7 +146,7 @@ def test_customer_books_from_phone(mobile, server, free_day):
     page.wait_for_selector("[data-success]:not([hidden])")
 
     code = page.text_content("[data-success-code]")
-    assert re.fullmatch(r"AC-[A-Z0-9]{5}", code)
+    assert re.fullmatch(_CODE_RE, code)
     href = page.get_attribute("[data-success-link]", "href")
     assert href.startswith("https://wa.me/") and code in href
 
@@ -233,8 +238,8 @@ def test_booking_again_rotates_the_key(mobile, server, free_day):
     page.wait_for_selector("[data-success]:not([hidden])")
     second = page.text_content("[data-success-code]")
 
-    assert re.fullmatch(r"AC-[A-Z0-9]{5}", first)
-    assert re.fullmatch(r"AC-[A-Z0-9]{5}", second)
+    assert re.fullmatch(_CODE_RE, first)
+    assert re.fullmatch(_CODE_RE, second)
     assert first != second
     rows = server.sql(f"SELECT COUNT(*) AS n FROM bookings WHERE date = '{free_day.isoformat()}'")
     assert rows[0]["n"] == 2
@@ -294,11 +299,14 @@ def test_combo_books_end_to_end_without_frontend_changes(desktop, mobile, server
     # Los combos se ofrecen primero: es lo que más se vende.
     assert "Combos" in page.locator(".service-card").first.text_content()
 
-    # En desktop: elegir Combo Uñas + Cejas abre el armador inline
+    # En desktop: elegir un combo, marcar un sub-servicio y cambiar a otro combo no debe filtrar claves viejas
     page.locator("#agendar").scroll_into_view_if_needed()
-    page.locator("label.service-option", has_text="Combo Uñas + Cejas").click()
+    page.locator("label.service-option", has_text="Combo Uñas + Pestañas").click()
     builder = page.locator("[data-combo-builder]")
     builder.wait_for(state="visible")
+    builder.locator(".combo-chip[data-combo-sub='lifting']").click()
+
+    page.locator("label.service-option", has_text="Combo Uñas + Cejas").click()
     assert "0 de 2 elegidos" in builder.text_content()
 
     builder.locator(".combo-chip[data-combo-sub='acrilicas']").click()
@@ -322,12 +330,13 @@ def test_combo_books_end_to_end_without_frontend_changes(desktop, mobile, server
     page.click("[data-submit]")
     page.wait_for_selector("[data-success]:not([hidden])")
 
+    expected_combo = config.resolve_service("combo-unas-cejas:acrilicas+laminado-cejas")
     code = page.text_content("[data-success-code]")
     row = server.sql(f"SELECT service_id, service_name, duration_min FROM bookings WHERE code = '{code}'")[0]
     assert row == {
-        "service_id": "combo-unas-cejas:acrilicas+laminado-cejas",
-        "service_name": "Combo Uñas + Cejas (Uñas acrílicas + Laminado de cejas)",
-        "duration_min": config.DURACION_COMBO_X,
+        "service_id": expected_combo["id"],
+        "service_name": expected_combo["name"],
+        "duration_min": expected_combo["duration"],
     }
     assert desktop.errors == [] and desktop.http_errors == []
 
@@ -352,7 +361,8 @@ def test_book_category_button_preselects_service(desktop):
     page.goto("/", wait_until="load")
     page.click("[data-book-category=pestanas]")
     wait_js(page, "document.querySelector('[data-sum=service]').textContent !== '—'")
-    assert page.text_content("[data-sum=service]") == "Extensiones pelo a pelo"
+    first_pestanas = next(s["name"] for s in config.SERVICES if s["category"] == "pestanas")
+    assert page.text_content("[data-sum=service]") == first_pestanas
 
 
 @pytest.mark.parametrize("path", ["/", "/cuidados/", "/preguntas-frecuentes/", "/admin/"])
@@ -496,13 +506,14 @@ def test_admin_edits_time_and_service(desktop, server, free_day):
     page.click("[data-edit-form] button[type=submit]")
     modal.wait_for(state="hidden")
 
+    vol_dur = config.SERVICES_BY_ID["volumen"]["duration"]
     row = server.sql(
         f"SELECT service_id, service_name, start_min, end_min, busy_until_min, "
         f"customer_name, phone FROM bookings WHERE code = '{code}'"
     )[0]
     assert row == {
         "service_id": "volumen", "service_name": "Volumen",
-        "start_min": 660, "end_min": 750, "busy_until_min": 750,
+        "start_min": 660, "end_min": 660 + vol_dur, "busy_until_min": 660 + vol_dur,
         "customer_name": "Paola Ríos", "phone": "573001110001",
     }
 
@@ -596,6 +607,8 @@ def test_admin_blocks_day_and_customer_sees_it_closed(browser, server, free_day)
         page = admin.page
         admin_login(page, server.admin_password, server.totp_secret)
         page.click("[data-tab=bloqueos]")
+        date_input = page.locator("[data-block-form] input[name=date]")
+        assert date_input.get_attribute("min") == date_input.input_value()
         page.fill("[data-block-form] input[name=date]", free_day.isoformat())
         page.fill("[data-block-form] input[name=reason]", "Vacaciones")
         page.click("[data-block-form] button[type=submit]")
@@ -634,7 +647,7 @@ def test_admin_session_survives_reload_and_logout(desktop, server):
     page.wait_for_selector("[data-view=login]:not([hidden])")
     page.reload(wait_until="load")
     page.wait_for_selector("[data-view=login]:not([hidden])")
-    for name in ("ac_admin", "ac_admin_mfa"):
+    for name in (auth.COOKIE_NAME, auth.MFA_COOKIE_NAME):
         cookies = [c for c in desktop.context.cookies() if c["name"] == name]
         assert cookies == [] or cookies[0]["value"] == ""
 
@@ -658,4 +671,106 @@ def test_service_categories_filter_services_responsively(mobile, desktop, server
         page.locator(".service-cat-btn[data-cat='cejas']").click()
         assert page.locator("label.service-option[data-category='cejas']").first.is_visible()
         assert not page.locator("label.service-option[data-category='unas']").first.is_visible()
+
+
+def test_booking_hybrid_month_calendar_jumps_to_future_month(mobile):
+    page = mobile.page
+    open_booking(page)
+    page.locator(".service-cat-btn[data-cat='unas']").click()
+    page.locator("label.service-option", has_text="Semipermanente").click()
+    page.wait_for_selector(".time-btn")
+
+    target = availability.now_local().date() + timedelta(days=45)
+    while target.weekday() == 6:
+        target += timedelta(days=1)
+
+    toggle = page.locator("[data-cal-toggle]")
+    assert toggle.get_attribute("aria-expanded") == "false"
+    toggle.click()
+    assert toggle.get_attribute("aria-expanded") == "true"
+    page.wait_for_selector("[data-date-calendar]:not([hidden])")
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+
+    cell = page.locator(f".cal-day[data-cal-date='{target.isoformat()}']")
+    for _ in range(4):
+        if cell.count():
+            break
+        page.click("[data-cal-next]")
+    assert cell.count() == 1
+    cell.click()
+
+    assert page.locator("[data-date-calendar]").is_hidden()
+    assert toggle.get_attribute("aria-expanded") == "false"
+    assert page.evaluate("document.activeElement?.hasAttribute('data-cal-toggle')") is True
+    label = messages.format_date_es(target)
+    assert page.locator(f".date-btn[aria-label^='{label}'][aria-pressed='true']").count() == 1
+    assert page.text_content("[data-sum=date]") == label
+    assert mobile.errors == [] and mobile.http_errors == []
+
+
+def test_admin_revenue_periods_and_combo_edit_total(desktop, server, free_day):
+    import httpx
+    from helpers import TEST_WINDOW_DAYS
+
+    def parse_cop(text: str) -> int:
+        return int(re.sub(r"\D", "", text or "0") or 0)
+
+    r1 = httpx.post(
+        f"{server.base_url}/api/bookings",
+        json=booking_payload(free_day, "08:00", service="semipermanente", name="Camila Gómez"),
+        timeout=30,
+    )
+    r2 = httpx.post(
+        f"{server.base_url}/api/bookings",
+        json=booking_payload(free_day, "11:00", service="lifting", name="Sofía Díaz"),
+        timeout=30,
+    )
+    assert r1.status_code == 201 and r2.status_code == 201
+    code_rev, code_edit = r1.json()["code"], r2.json()["code"]
+
+    page = desktop.page
+    admin_login(page, server.admin_password, server.totp_secret)
+    rev = page.locator("[data-revenue]")
+    rev.wait_for(state="visible")
+    # /api/config terminó antes del primer render: el encabezado refleja la ventana real del Worker.
+    assert f"Próximos {TEST_WINDOW_DAYS} días" in rev.text_content()
+
+    semi_price = config.SERVICES_BY_ID["semipermanente"]["price"]
+    before_confirmed = parse_cop(page.text_content("[data-revenue-confirmed]"))
+    before_completed = parse_cop(page.text_content("[data-revenue-completed]"))
+
+    card = page.locator(f".booking-card[data-code='{code_rev}']")
+    card.wait_for()
+    card.locator("[data-action=confirmed]").click()
+    page.wait_for_selector(f".booking-card[data-code='{code_rev}'] .badge-confirmed")
+    assert parse_cop(page.text_content("[data-revenue-confirmed]")) == before_confirmed + semi_price
+
+    card.locator("[data-action=completed]").click()
+    page.wait_for_selector(f".booking-card[data-code='{code_rev}'] .badge-completed")
+    assert parse_cop(page.text_content("[data-revenue-completed]")) == before_completed + semi_price
+    assert parse_cop(page.text_content("[data-revenue-confirmed]")) == before_confirmed
+
+    # Cambiar de periodo actualiza el encabezado sin errores.
+    page.select_option("[data-range]", "this_month")
+    wait_js(page, "document.querySelector('[data-revenue]').textContent.includes('Este mes')")
+    page.select_option("[data-range]", "last_month")
+    wait_js(page, "document.querySelector('[data-revenue]').textContent.includes('Mes pasado')")
+    page.select_option("[data-range]", "upcoming")
+    wait_js(page, f"document.querySelector('[data-revenue]').textContent.includes('Próximos {TEST_WINDOW_DAYS} días')")
+
+    # Editar una cita a combo muestra el total en vivo y se recalcula al cambiar sub-servicios.
+    edit_card = page.locator(f".booking-card[data-code='{code_edit}']")
+    edit_card.wait_for()
+    edit_card.locator("[data-action=edit]").click()
+    modal = page.locator("[data-edit-modal]")
+    modal.wait_for(state="visible")
+    page.select_option("[data-edit-form] select[name=service_id]", "combo-unas-cejas")
+    page.select_option("[data-edit-combo-cat='unas']", "acrilicas")
+    page.select_option("[data-edit-combo-cat='cejas']", "laminado-cejas")
+    expected_combo = config.resolve_service("combo-unas-cejas:acrilicas+laminado-cejas")
+    total_text = page.text_content("[data-edit-combo-total]")
+    assert messages.format_price(expected_combo["price"]) in total_text
+    page.click("[data-edit-cancel]")
+    modal.wait_for(state="hidden")
+    assert desktop.errors == [] and desktop.http_errors == []
 

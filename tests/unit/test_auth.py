@@ -73,7 +73,7 @@ def test_read_cookie():
 
 def test_cookie_flags():
     c = auth.session_cookie("tok", secure=True)
-    for flag in ("HttpOnly", "SameSite=Strict", "Secure", "Path=/api/admin", f"Max-Age={auth.SESSION_TTL_S}"):
+    for flag in ("HttpOnly", "SameSite=Strict", "Secure", f"Path={auth.COOKIE_PATH}", f"Max-Age={auth.SESSION_TTL_S}"):
         assert flag in c
     assert "Secure" not in auth.session_cookie("tok", secure=False)
     assert "Max-Age=0" in auth.clear_cookie()
@@ -82,6 +82,13 @@ def test_cookie_flags():
 def test_mfa_ticket_roundtrip():
     ticket = auth.create_mfa_ticket(SECRET, PASSWORD)
     assert auth.verify_mfa_ticket(ticket, SECRET, PASSWORD)
+
+
+def test_session_token_cannot_act_as_mfa_ticket_and_vice_versa():
+    session_tok = auth.create_token(SECRET, PASSWORD)
+    mfa_tok = auth.create_mfa_ticket(SECRET, PASSWORD)
+    assert not auth.verify_mfa_ticket(session_tok, SECRET, PASSWORD)
+    assert not auth.verify_token(mfa_tok, SECRET, PASSWORD)
 
 
 def test_mfa_ticket_expires_early():
@@ -98,7 +105,7 @@ def test_mfa_ticket_bound_to_secret_and_password():
 def test_mfa_cookie_flags():
     c = auth.mfa_cookie("tok", secure=True)
     assert c.startswith(f"{auth.MFA_COOKIE_NAME}=")
-    for flag in ("HttpOnly", "SameSite=Strict", "Secure", "Path=/api/admin", f"Max-Age={auth.MFA_TTL_S}"):
+    for flag in ("HttpOnly", "SameSite=Strict", "Secure", f"Path={auth.COOKIE_PATH}", f"Max-Age={auth.MFA_TTL_S}"):
         assert flag in c
     assert "Secure" not in auth.mfa_cookie("tok", secure=False)
     assert auth.clear_mfa_cookie().startswith(f"{auth.MFA_COOKIE_NAME}=;")

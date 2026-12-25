@@ -3,6 +3,7 @@ from urllib.parse import unquote
 
 import pytest
 
+import config
 from messages import booking_whatsapp_text, format_date_es, format_price, format_time_es, whatsapp_url
 from helpers import booking_payload
 from validation import ValidationError, normalize_phone, validate_booking
@@ -139,4 +140,24 @@ def test_validate_booking_rejects_incomplete_or_mismatched_combo():
             "combo_selections": {"unas": "acrilicas", "cejas": "no-existe"},
         })
     assert e3.value.errors.get("service_id") == "Elige los servicios que deseas incluir en tu combo."
+
+
+def test_replay_response_rejects_expired_pending_booking():
+    import public_api
+
+    expired_row = {
+        "code": "AC-EXP01",
+        "service_name": "Semipermanente",
+        "price": 70000,
+        "date": "2026-10-05",
+        "start_min": 480,
+        "customer_name": "Ana",
+        "notes": "",
+        "status": "pending",
+        "expired": 1,
+    }
+    resp = public_api.replay_response(expired_row)
+    assert resp.status == 409
+    assert resp.body["whatsapp_url"].startswith(f"https://wa.me/{config.WHATSAPP}?text=")
+    assert "AC-EXP01" in resp.body["whatsapp_url"]
 

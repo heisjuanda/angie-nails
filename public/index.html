@@ -599,6 +599,17 @@
               </div>
 
               <div class="step-body" data-step-body="2">
+                <div class="date-toolbar">
+                  <span class="date-month-label" data-date-month></span>
+                  <button class="date-cal-toggle" type="button" data-cal-toggle aria-expanded="false"
+                    aria-controls="booking-calendar">
+                    <svg class="icon icon-inline" viewBox="0 0 24 24" aria-hidden="true">
+                      <rect x="3" y="4" width="18" height="18" rx="2" />
+                      <path d="M16 2v4M8 2v4M3 10h18" />
+                    </svg>
+                    <span data-cal-toggle-label>Ver calendario</span>
+                  </button>
+                </div>
                 <div class="date-picker">
                   <button class="date-nav" type="button" data-date-prev aria-label="Semana anterior">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -611,6 +622,25 @@
                       <path d="M9 6l6 6-6 6" />
                     </svg>
                   </button>
+                </div>
+                <div class="date-calendar" id="booking-calendar" data-date-calendar hidden>
+                  <div class="cal-head">
+                    <button class="cal-nav" type="button" data-cal-prev aria-label="Mes anterior">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M15 6l-6 6 6 6" />
+                      </svg>
+                    </button>
+                    <span class="cal-title" data-cal-title aria-live="polite"></span>
+                    <button class="cal-nav" type="button" data-cal-next aria-label="Mes siguiente">
+                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M9 6l6 6-6 6" />
+                      </svg>
+                    </button>
+                  </div>
+                  <div class="cal-weekdays" aria-hidden="true">
+                    <span>Lu</span><span>Ma</span><span>Mi</span><span>Ju</span><span>Vi</span><span>Sá</span><span>Do</span>
+                  </div>
+                  <div class="cal-grid" role="group" aria-label="Calendario mensual" data-cal-grid></div>
                 </div>
                 <div class="time-grid" role="group" aria-label="Horarios" data-time-grid>
                   <p class="muted">Elige primero un servicio.</p>

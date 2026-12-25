@@ -48,20 +48,17 @@ _DEFAULT_STUDIO = {
     },
 }
 
-STUDIO = {**_DEFAULT_STUDIO, **_SITE_DATA.get("studio", {})}
-if "specialist" in _SITE_DATA.get("studio", {}):
-    STUDIO["specialist"] = {**_DEFAULT_STUDIO["specialist"], **_SITE_DATA["studio"]["specialist"]}
+def _merge_studio(override: dict) -> dict:
+    merged = {**_DEFAULT_STUDIO, **(override or {})}
+    for key in ("social", "specialist", "booking"):
+        if isinstance((override or {}).get(key), dict):
+            merged[key] = {**_DEFAULT_STUDIO[key], **override[key]}
+    return merged
 
-# Precio de referencia en COP. None = se muestra "$ X" en la web.
-PRECIO_X = None
 
-# Duración provisional de cada servicio, en minutos.
-DURACION_X = 90
-# Duración provisional de los combos, en minutos.
-DURACION_COMBO_X = 150
-DURACION_TRIPLE_X = 210
+STUDIO = _merge_studio(_SITE_DATA.get("studio", {}))
 
-# Horario laboral provisional (hora de Colombia, formato 24 h).
+# Horario laboral (hora de Colombia, formato 24 h).
 HORA_INICIO_X = "08:00"
 HORA_FIN_X = "18:00"
 
@@ -75,15 +72,19 @@ ESTUDIO_DIRECCION = STUDIO.get("address", "Av 3bn #56-00, Urb. La Flora, Cali, V
 ESTUDIO_MAPS_URL = STUDIO.get("maps_url", "https://maps.google.com/?q=3.486833,-76.513833")
 ESTUDIO_WAZE_URL = STUDIO.get("waze_url", "https://waze.com/ul?ll=3.486833,-76.513833&navigate=yes")
 CODE_PREFIX = STUDIO.get("booking", {}).get("code_prefix", "AC-")
+CODE_SUFFIX_LEN = 5
+DAY_MINUTES = 24 * 60
+MIN_COMBO_DURATION_MIN = 30
 
 
-def maps_url_for(address: str, neighborhood: str = ESTUDIO_BARRIO) -> str:
+def maps_url_for(address: str, neighborhood: str | None = None) -> str:
     clean = address.strip()
-    if "Av 3bn" in clean or "La Flora" in clean or clean == STUDIO.get("address"):
+    if clean in (STUDIO.get("address"), STUDIO.get("reference")):
         configured_maps = STUDIO.get("maps_url")
         if configured_maps:
             return configured_maps
-    query = quote_plus(f"{clean} {neighborhood.strip()}".strip())
+    barrio = (ESTUDIO_BARRIO if neighborhood is None else neighborhood).strip()
+    query = quote_plus(f"{clean} {barrio}".strip())
     return f"https://maps.google.com/?q={query}"
 
 
@@ -126,7 +127,7 @@ def compute_combo_metrics(bundle: dict, sub_services: list[dict]) -> tuple[int |
     """Suma precios y duraciones de los sub-servicios elegidos y resta discount_cop y duration_saved_min."""
     saved_min = int(bundle.get("duration_saved_min") or 0)
     total_duration = sum(int(s["duration"]) for s in sub_services) - saved_min
-    duration = max(30, total_duration)
+    duration = max(MIN_COMBO_DURATION_MIN, total_duration)
 
     if not sub_services or any(s.get("price") is None for s in sub_services):
         price = None
@@ -143,8 +144,8 @@ def _build_bundle(b: dict) -> dict:
         cat_items = _SERVICES_BY_CATEGORY.get(cat, [])
         if cat_items:
             default_subs.append(cat_items[0])
-    price, duration = compute_combo_metrics(b, default_subs)
-    return {**b, "price": price, "duration": duration}
+    _, duration = compute_combo_metrics(b, default_subs)
+    return {**b, "price": None, "duration": duration}
 
 
 BUNDLES = [
@@ -253,7 +254,8 @@ def resolve_service(raw_service_id: str, combo_selections=None, *, allow_bare_co
         "sub_services": sub_ids,
     }
 
-TZ = timezone(timedelta(hours=-5), "America/Bogota")
+TZ_OFFSET_HOURS = -5
+TZ = timezone(timedelta(hours=TZ_OFFSET_HOURS), "America/Bogota")
 
 # Franjas de trabajo por día de la semana (0 = lunes ... 6 = domingo).
 BUSINESS_HOURS: dict[int, list[tuple[str, str]]] = {
@@ -273,7 +275,7 @@ SLOT_STEP_MIN = 30
 MIN_NOTICE_HOURS = 1
 
 # Hasta cuántos días hacia adelante se puede reservar.
-BOOKING_WINDOW_DAYS = 21
+BOOKING_WINDOW_DAYS = 60
 
 # Una cita "pendiente" que Angélica no confirma se libera después de estas horas
 # (o apenas llegue la hora de inicio de la cita, lo que ocurra primero).
@@ -283,6 +285,10 @@ PENDING_TTL_HOURS = 24
 # forma permanente al crear una reserva (privacidad: ya no sirven en el panel,
 # que consulta hasta 120 días). Borrado duro e irreversible.
 RETENTION_DAYS = 120
+
+# Horizonte máximo para consultas, ediciones y bloqueos en el panel admin.
+ADMIN_MAX_RANGE_DAYS = 120
+BLOCK_REASON_MAX_LEN = 120
 
 # Una cita activa por teléfono y fecha. Un día tiene 4 huecos, así que con este tope
 # llenarlo exige cuatro teléfonos distintos. También evita el absurdo de cuatro citas el

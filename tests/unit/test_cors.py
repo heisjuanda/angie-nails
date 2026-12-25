@@ -6,8 +6,8 @@ import cors
 
 
 def test_default_worker_origin_allowed():
-    assert cors.is_allowed_origin("https://ac-luxury-aesthetics.heisjuanda.workers.dev")
-    assert cors.is_allowed_origin("https://ac-luxury-aesthetics.heisjuanda.workers.dev/")
+    assert cors.is_allowed_origin(cors.DEFAULT_WORKER_ORIGIN)
+    assert cors.is_allowed_origin(cors.DEFAULT_WORKER_ORIGIN + "/")
 
 
 @pytest.mark.parametrize("origin", [
@@ -63,7 +63,7 @@ def test_admin_origin_strict_rules():
     # Puerto diferente no configurado en env
     assert not cors.is_admin_origin_allowed("http://127.0.0.1:1", request_url=req_url)
     # Dominio de producción
-    assert cors.is_admin_origin_allowed("https://ac-luxury-aesthetics.heisjuanda.workers.dev", request_url=req_url)
+    assert cors.is_admin_origin_allowed(cors.DEFAULT_WORKER_ORIGIN, request_url=req_url)
     # Dominio de env
     env = SimpleNamespace(CUSTOM_DOMAIN="acluxuryaesthetics.com")
     assert cors.is_admin_origin_allowed("https://acluxuryaesthetics.com", env=env, request_url=req_url)
@@ -73,7 +73,7 @@ def test_admin_origin_strict_rules():
 
 
 def test_get_cors_headers():
-    allowed = "https://ac-luxury-aesthetics.heisjuanda.workers.dev"
+    allowed = cors.DEFAULT_WORKER_ORIGIN
     headers = cors.get_cors_headers(allowed)
     assert headers["access-control-allow-origin"] == allowed
     assert headers["access-control-allow-credentials"] == "true"

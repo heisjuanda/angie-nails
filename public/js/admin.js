@@ -13,7 +13,7 @@
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
-  const state = { status: "", range: "upcoming", page: 1, total: 0, perPage: 0, bookings: [], refreshTimer: null, services: [], hours: {}, slotStep: 30, configLoaded: false, editing: null, editingBooking: null };
+  const state = { status: "", range: "upcoming", page: 1, total: 0, perPage: 0, bookings: [], refreshTimer: null, categories: [], services: [], hours: {}, slotStep: 30, bookingWindowDays: 60, maxRangeDays: 120, configLoaded: false, editing: null, editingBooking: null };
 
   function initAsyncStylesheets() {
     const switchMedia = (link) => {
@@ -47,6 +47,8 @@
   const toMin = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
   const toHhmm = (min) => `${pad(Math.floor(min / 60))}:${pad(min % 60)}`;
   const timeLabel = (hhmm) => { const h = Math.floor(toMin(hhmm) / 60); const m = toMin(hhmm) % 60; return `${(h % 12) || 12}:${pad(m)} ${h < 12 ? "a. m." : "p. m."}`; };
+  const formatCop = (n) => "$ " + String(Math.round(Number(n || 0))).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
   /*  API */
   class ApiError extends Error {
@@ -72,10 +74,16 @@
       const res = await fetch("/api/config", { credentials: "same-origin" });
       if (!res.ok) return;
       const data = await res.json();
+      state.categories = data.categories || [];
       state.services = data.services || [];
       state.hours = data.hours || {};
       state.slotStep = data.slot_step_min || 30;
+      state.bookingWindowDays = data.booking_window_days || 60;
+      state.maxRangeDays = data.admin_max_range_days || 120;
       state.configLoaded = true;
+      const upcomingOpt = $("[data-range] option[value=upcoming]");
+      if (upcomingOpt) upcomingOpt.textContent = `Próximos ${state.bookingWindowDays} días`;
+      syncBlockDateMin();
     } catch { /* se reintenta al abrir el editor */ }
   }
 
@@ -98,10 +106,11 @@
     form.querySelector("button[type=submit]").textContent = "Entrar";
   }
 
-  function showApp() {
+  async function showApp() {
     $("[data-view=login]").hidden = true;
     $("[data-view=app]").hidden = false;
     requestAnimationFrame(updateStatusScrollState);
+    await loadSiteConfig();
     loadAgenda();
     loadBlocks();
     clearInterval(state.refreshTimer);
@@ -123,9 +132,15 @@
     const today = new Date();
     switch (state.range) {
       case "today": return [today, today];
+      case "this_week": {
+        const start = addDays(today, -((today.getDay() + 6) % 7));
+        return [start, addDays(start, 6)];
+      }
       case "week": return [today, addDays(today, 6)];
-      case "past": return [addDays(today, -30), addDays(today, -1)];
-      default: return [today, addDays(today, 30)];
+      case "this_month": return [new Date(today.getFullYear(), today.getMonth(), 1), new Date(today.getFullYear(), today.getMonth() + 1, 0)];
+      case "last_month": return [new Date(today.getFullYear(), today.getMonth() - 1, 1), new Date(today.getFullYear(), today.getMonth(), 0)];
+      case "past": return [addDays(today, -29), today];
+      default: return [today, addDays(today, Math.min(Math.max(0, state.bookingWindowDays - 1), state.maxRangeDays))];
     }
   }
 
@@ -148,10 +163,12 @@
       renderAgenda();
       renderPagination();
       renderStats(data.stats);
+      renderRevenue(data.revenue);
     } catch (err) {
       if (err.status !== 401) {
         agenda.replaceChildren(h("p", { class: "agenda-empty", text: err.message }));
         hidePagination();
+        hideRevenue();
       }
     }
   }
@@ -191,6 +208,32 @@
     $("[data-stats]").replaceChildren(...cards.map(([n, label]) =>
       h("div", { class: "stat" }, [h("span", { class: "stat-value", text: String(n) }), h("span", { class: "stat-label", text: label })])
     ));
+  }
+
+  function hideRevenue() {
+    const node = $("[data-revenue]");
+    if (!node) return;
+    node.hidden = true;
+    node.replaceChildren();
+  }
+
+  function renderRevenue(revenue) {
+    const node = $("[data-revenue]");
+    if (!node || !revenue) return;
+    const rangeLabel = $("[data-range]")?.selectedOptions?.[0]?.textContent || "Periodo";
+    node.replaceChildren(
+      h("div", { class: "revenue-metric is-primary" }, [
+        h("span", { class: "revenue-kicker", text: `Ganancias · ${rangeLabel}` }),
+        h("strong", { class: "revenue-amount", "data-revenue-completed": "", text: formatCop(revenue.completed) }),
+        h("span", { class: "revenue-meta", text: plural(revenue.completed_count, "cita completada", "citas completadas") }),
+      ]),
+      h("div", { class: "revenue-metric is-projected" }, [
+        h("span", { class: "revenue-kicker", text: "Proyectado" }),
+        h("strong", { class: "revenue-amount", "data-revenue-confirmed": "", text: formatCop(revenue.confirmed) }),
+        h("span", { class: "revenue-meta", text: plural(revenue.confirmed_count, "cita confirmada", "citas confirmadas") }),
+      ]),
+    );
+    node.hidden = false;
   }
 
   function renderAgenda() {
@@ -368,6 +411,23 @@
     }
 
     if (!state.editComboSelections) state.editComboSelections = {};
+    const totalNode = h("p", { class: "edit-combo-total", "data-edit-combo-total": "" });
+    const updateTotal = () => {
+      const chosen = s.components
+        .map((cat) => state.services.find((item) => item.id === state.editComboSelections[cat]))
+        .filter(Boolean);
+      if (chosen.length !== s.components.length || chosen.some((item) => item.price === null || item.price === undefined)) {
+        totalNode.textContent = "";
+        return;
+      }
+      const subtotal = chosen.reduce((acc, item) => acc + Number(item.price), 0);
+      const discount = Number(s.discount_cop || 0);
+      const total = Math.max(0, subtotal - discount);
+      totalNode.textContent = discount > 0
+        ? `Total: ${formatCop(total)} (incluye −${formatCop(discount)} de combo)`
+        : `Total: ${formatCop(total)}`;
+    };
+
     const grid = h("div", { class: "edit-combo-grid" }, s.components.map((cat) => {
       const catServices = state.services.filter((item) => item.category === cat);
       if (!state.editComboSelections[cat] || !catServices.some((item) => item.id === state.editComboSelections[cat])) {
@@ -385,15 +445,19 @@
       sel.value = state.editComboSelections[cat];
       sel.addEventListener("change", () => {
         state.editComboSelections[cat] = sel.value;
+        updateTotal();
       });
+      const catName = state.categories.find((c) => c.id === cat)?.name || CAT_LABEL[cat] || cat;
       return h("label", { class: "field" }, [
-        h("span", { class: "field-label", text: CAT_LABEL[cat] || cat }),
+        h("span", { class: "field-label", text: catName }),
         sel,
       ]);
     }));
+    updateTotal();
     wrap.replaceChildren(
       h("span", { class: "edit-combo-title", text: "Sub-servicios incluidos" }),
-      grid
+      grid,
+      totalNode
     );
     wrap.hidden = false;
   }
@@ -417,15 +481,19 @@
     }
 
     const service = form.elements.service_id;
-    service.replaceChildren(...state.services.map((s) =>
-      h("option", { value: s.id, text: `${s.name} · ${s.price_label}` })));
+    service.replaceChildren(...state.services.map((s) => {
+      const suffix = s.components?.length
+        ? (s.discount_cop ? `−${formatCop(s.discount_cop)}` : "")
+        : (s.price_label || "");
+      return h("option", { value: s.id, text: suffix ? `${s.name} · ${suffix}` : s.name });
+    }));
     service.value = baseServiceId;
     renderEditComboFields(baseServiceId);
 
     const todayIso = iso(new Date());
     const dateInput = form.elements.date;
     dateInput.min = todayIso;
-    dateInput.max = iso(addDays(new Date(), 120));
+    dateInput.max = iso(addDays(new Date(), state.maxRangeDays));
     dateInput.value = b.date >= todayIso ? b.date : todayIso;
 
     updateEditTimes(dateInput.value, b.start);
@@ -524,17 +592,49 @@
     $$("[data-time-field]").forEach((f) => { f.hidden = allDay; });
   }
 
+  function syncBlockDateMin() {
+    const input = $("[data-block-form] input[name=date]");
+    if (!input) return;
+    const today = new Date();
+    const todayIso = iso(today);
+    input.min = todayIso;
+    input.max = iso(addDays(today, state.maxRangeDays));
+    if (!input.value || input.value < todayIso) input.value = todayIso;
+  }
+
   async function onBlockSubmit(e) {
     e.preventDefault();
     const form = e.currentTarget;
+    const dateInput = form.elements.date;
     const body = {
-      date: form.elements.date.value,
+      date: dateInput.value,
       all_day: form.elements.all_day.checked,
       start: form.elements.start.value,
       end: form.elements.end.value,
       reason: form.elements.reason.value,
     };
-    if (!body.date) { setBlockMessage("Elige una fecha."); return; }
+    const today = new Date();
+    const todayIso = iso(today);
+    const maxIso = iso(addDays(today, state.maxRangeDays));
+    if (!body.date) {
+      dateInput.setAttribute("aria-invalid", "true");
+      setBlockMessage("Elige una fecha.");
+      dateInput.focus();
+      return;
+    }
+    if (body.date < todayIso) {
+      dateInput.setAttribute("aria-invalid", "true");
+      setBlockMessage("La fecha no puede ser en el pasado.");
+      dateInput.focus();
+      return;
+    }
+    if (body.date > maxIso) {
+      dateInput.setAttribute("aria-invalid", "true");
+      setBlockMessage("La fecha está fuera del rango permitido.");
+      dateInput.focus();
+      return;
+    }
+    dateInput.removeAttribute("aria-invalid");
     const submit = form.querySelector("button[type=submit]");
     submit.disabled = true;
     try {
@@ -591,13 +691,14 @@
       $$("[data-panel]").forEach((p) => { p.hidden = p.dataset.panel !== tab.dataset.tab; });
       if (tab.dataset.tab === "agenda") {
         requestAnimationFrame(updateStatusScrollState);
+      } else if (tab.dataset.tab === "bloqueos") {
+        syncBlockDateMin();
       }
     }));
   }
 
   async function init() {
     initTabs();
-    loadSiteConfig();
 
     const statusScroller = $("[data-status-filters]");
     if (statusScroller) {
@@ -679,7 +780,8 @@
     });
 
     const blockForm = $("[data-block-form]");
-    blockForm.elements.date.value = iso(new Date());
+    syncBlockDateMin();
+    blockForm.elements.date.addEventListener("input", (e) => e.currentTarget.removeAttribute("aria-invalid"));
     blockForm.elements.all_day.addEventListener("change", syncTimeFields);
     blockForm.addEventListener("submit", onBlockSubmit);
     syncTimeFields();

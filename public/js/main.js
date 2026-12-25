@@ -519,7 +519,7 @@ async function initServices() {
     }
     cardChildren.push(
       el("ul", { class: "service-list" }, items.map((s) =>
-        el("li", {}, [el("span", { text: s.name }), el("span", { text: s.price_label })])
+        el("li", {}, [el("span", { text: s.name }), el("span", { text: s.price_label || s.discount_label || "" })])
       )),
       button,
     );

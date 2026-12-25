@@ -1,13 +1,16 @@
 import time
-from datetime import timedelta
+from datetime import date, timedelta
 from urllib.parse import unquote
 
 import httpx
 import pytest
 
+import admin_api
 import auth
 import availability
+import config
 import mfa
+import responses
 from helpers import booking_payload, expire_booking, slots_of
 
 pytestmark = pytest.mark.integration
@@ -43,7 +46,7 @@ def test_login_requires_mfa_when_enabled(server):
         cookie = r.headers["set-cookie"]
         assert cookie.startswith(f"{auth.MFA_COOKIE_NAME}=")
         assert r.headers["x-content-type-options"] == "nosniff"
-        for flag in ("HttpOnly", "SameSite=Strict", "Path=/api/admin", f"Max-Age={auth.MFA_TTL_S}"):
+        for flag in ("HttpOnly", "SameSite=Strict", f"Path={auth.COOKIE_PATH}", f"Max-Age={auth.MFA_TTL_S}"):
             assert flag in cookie
         assert f"{auth.COOKIE_NAME}=" not in cookie
         assert c.get("/api/admin/session").json()["authenticated"] is False
@@ -106,10 +109,8 @@ def test_admin_preflight_requires_strict_origin(server):
         assert r_ok.status_code == 204
         assert r_ok.headers["access-control-allow-origin"] == server.base_url
         assert r_ok.headers["access-control-allow-credentials"] == "true"
-        assert r_ok.headers["x-content-type-options"] == "nosniff"
-        assert r_ok.headers["x-frame-options"] == "DENY"
-        assert r_ok.headers["strict-transport-security"] == "max-age=31536000"
-        assert r_ok.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+        for key, val in responses.BASE_HEADERS.items():
+            assert r_ok.headers[key] == val
 
 
 
@@ -135,9 +136,18 @@ def test_mfa_ticket_expires(server):
     ticket = auth.create_mfa_ticket(server.session_secret, server.admin_password,
                                     now=time.time() - auth.MFA_TTL_S - 10)
     c = server.client()
-    c.cookies.set(auth.MFA_COOKIE_NAME, ticket, domain="127.0.0.1", path="/api/admin")
+    c.cookies.set(auth.MFA_COOKIE_NAME, ticket, domain="127.0.0.1", path=auth.COOKIE_PATH)
     r = c.post("/api/admin/mfa", json={"code": mfa.current_code(server.totp_secret)})
     assert r.status_code == 401
+
+
+def test_session_token_rejected_as_mfa_ticket(server):
+    session_tok = auth.create_token(server.session_secret, server.admin_password)
+    with server.client() as c:
+        c.cookies.set(auth.MFA_COOKIE_NAME, session_tok, domain="127.0.0.1", path=auth.COOKIE_PATH)
+        r = c.post("/api/admin/mfa", json={"code": mfa.current_code(server.totp_secret)})
+        assert r.status_code == 401
+        assert r.json()["step"] == "password"
 
 
 def test_mfa_requires_same_origin(server):
@@ -197,7 +207,7 @@ def test_session_endpoint_reports_state_without_401(api):
 
 def _cookie_client(server, token: str) -> httpx.Client:
     c = server.client()
-    c.cookies.set(auth.COOKIE_NAME, token, domain="127.0.0.1", path="/api/admin")
+    c.cookies.set(auth.COOKIE_NAME, token, domain="127.0.0.1", path=auth.COOKIE_PATH)
     return c
 
 
@@ -270,8 +280,11 @@ def test_brute_force_lockout(strict_server):
 #  citas
 
 def test_cancelling_every_booking_frees_the_whole_day(api, admin, server, free_day):
-    # Citas seguidas de 90 min llenan el día (08:00–18:00), sin traslado.
-    times = ("08:00", "09:30", "11:00", "12:30", "14:00", "15:30", "17:00")
+    # Citas seguidas cubren toda la jornada laboral según la duración configurada.
+    dur = config.SERVICES_BY_ID["semipermanente"]["duration"]
+    open_min = availability.to_minutes(config.HORA_INICIO_X)
+    close_min = availability.to_minutes(config.HORA_FIN_X)
+    times = [availability.to_hhmm(m) for m in range(open_min, close_min, dur)]
     codes = [_book(api, free_day, t) for t in times]
     assert len([s for s, a in slots_of(api, free_day).items() if a]) == 0
 
@@ -370,14 +383,23 @@ def test_list_bookings_bad_params(admin, params):
     assert admin.get("/api/admin/bookings", params=params).status_code == 400
 
 
+def test_list_bookings_default_range_fits_max_range(admin):
+    # El servidor de pruebas usa BOOKING_WINDOW_DAYS == ADMIN_MAX_RANGE_DAYS (120):
+    # la consulta sin from/to no debe pasarse del tope ni devolver 400.
+    r = admin.get("/api/admin/bookings")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    span = (date.fromisoformat(body["to"]) - date.fromisoformat(body["from"])).days
+    assert 0 <= span <= config.ADMIN_MAX_RANGE_DAYS
+
+
 def test_list_bookings_pagination(server, admin, free_day):
     _seed_bookings(server, free_day, 5)
     params = {"from": free_day.isoformat(), "to": free_day.isoformat()}
 
     whole = admin.get("/api/admin/bookings", params=params).json()
     assert whole["total"] == 5
-    # 25 = PAGE_SIZE de admin_api
-    assert whole["page"] == 1 and whole["per_page"] == 25
+    assert whole["page"] == 1 and whole["per_page"] == admin_api.PAGE_SIZE
     assert [b["code"] for b in whole["bookings"]] == [f"AC-PG{i:03d}" for i in range(5)]
 
     p1 = admin.get("/api/admin/bookings", params={**params, "per_page": 2, "page": 1}).json()
@@ -394,7 +416,7 @@ def test_list_bookings_pagination(server, admin, free_day):
     assert p4["bookings"] == [] and p4["total"] == 5
 
     clamped = admin.get("/api/admin/bookings", params={**params, "per_page": 5000}).json()
-    assert clamped["per_page"] == 500
+    assert clamped["per_page"] == admin_api.MAX_PAGE_SIZE
 
     server.sql("UPDATE bookings SET status = 'confirmed' WHERE code = 'AC-PG000'")
     filtered = admin.get(
@@ -433,6 +455,36 @@ def test_stats_are_totals_not_range_filtered(api, admin, server, free_day):
     ).json()["stats"]
     assert stats["pending"] == before["pending"]
     assert stats["confirmed"] == before["confirmed"] + 1
+
+
+def test_revenue_aggregates_range_ignoring_status_filter_and_pagination(api, admin, server, free_day, _day_pool):
+    other_day = next(_day_pool)
+    completed_a = _book(api, free_day, "08:00", service="semipermanente", phone="300 200 0001")
+    completed_null = _book(api, free_day, "10:00", service="henna", phone="300 200 0002")
+    confirmed_b = _book(api, free_day, "12:00", service="lifting", phone="300 200 0003")
+    cancelled_c = _book(api, free_day, "14:00", service="acrilicas", phone="300 200 0004")
+    _book(api, free_day, "17:00", service="diseno-cejas", phone="300 200 0005")  # pendiente: no suma
+    outside = _book(api, other_day, "08:00", service="polygel", phone="300 200 0006")
+
+    for code in (completed_a, completed_null, outside):
+        assert admin.patch(f"/api/admin/bookings/{code}", json={"status": "confirmed"}).status_code == 200
+        assert admin.patch(f"/api/admin/bookings/{code}", json={"status": "completed"}).status_code == 200
+    assert admin.patch(f"/api/admin/bookings/{confirmed_b}", json={"status": "confirmed"}).status_code == 200
+    assert admin.patch(f"/api/admin/bookings/{cancelled_c}", json={"status": "cancelled"}).status_code == 200
+    server.sql(f"UPDATE bookings SET price = NULL WHERE code = '{completed_null}'")
+
+    expected = {
+        "completed": config.SERVICES_BY_ID["semipermanente"]["price"],
+        "completed_count": 2,
+        "confirmed": config.SERVICES_BY_ID["lifting"]["price"],
+        "confirmed_count": 1,
+    }
+    params = {"from": free_day.isoformat(), "to": free_day.isoformat()}
+    assert admin.get("/api/admin/bookings", params=params).json()["revenue"] == expected
+    # El filtro de estado y la paginación no alteran el resumen financiero del periodo.
+    assert admin.get(
+        "/api/admin/bookings", params={**params, "status": "cancelled", "per_page": 1, "page": 1}
+    ).json()["revenue"] == expected
 
 
 def test_booking_lifecycle(api, admin, free_day):
@@ -474,15 +526,16 @@ def test_update_booking_malformed_body(admin):
 #  edición de citas: horario, servicio y ubicación (nunca nombre ni teléfono)
 
 def test_edit_moves_the_booking_to_a_new_slot(api, admin, server, free_day):
+    dur = config.SERVICES_BY_ID["semipermanente"]["duration"]
     code = _book(api, free_day, "08:00")
     r = admin.patch(f"/api/admin/bookings/{code}", json={"time": "11:00"})
     assert r.status_code == 200, r.text
     booking = r.json()["booking"]
-    assert booking["start"] == "11:00" and booking["end"] == "12:30"
+    assert booking["start"] == "11:00" and booking["end"] == availability.to_hhmm(660 + dur)
     assert booking["start_label"] == "11:00 a. m."
     row = server.sql(
         f"SELECT start_min, end_min, busy_until_min FROM bookings WHERE code = '{code}'")[0]
-    assert (row["start_min"], row["end_min"], row["busy_until_min"]) == (660, 750, 750)
+    assert (row["start_min"], row["end_min"], row["busy_until_min"]) == (660, 660 + dur, 660 + dur)
     # El hueco viejo queda libre y el nuevo ocupado.
     assert slots_of(api, free_day)["08:00"] is True
     assert slots_of(api, free_day)["11:00"] is False
@@ -492,21 +545,21 @@ def test_edit_changes_service_duration_and_price(api, admin, server, free_day):
     code = _book(api, free_day, "08:00", service="semipermanente")
     assert admin.patch(f"/api/admin/bookings/{code}", json={"service_id": "combo-triple"}).status_code == 422
 
-    expected_id = "combo-triple:semipermanente+diseno-cejas+pelo-a-pelo"
-    expected_name = "Combo Triple (Semipermanente + Diseño de cejas + Extensiones pelo a pelo)"
-    r = admin.patch(f"/api/admin/bookings/{code}", json={"service_id": expected_id})
+    expected = config.resolve_service("combo-triple:semipermanente+diseno-cejas+pelo-a-pelo")
+    dur = expected["duration"]
+    r = admin.patch(f"/api/admin/bookings/{code}", json={"service_id": expected["id"]})
     assert r.status_code == 200, r.text
     booking = r.json()["booking"]
-    assert booking["service_id"] == expected_id
-    assert booking["service_name"] == expected_name
+    assert booking["service_id"] == expected["id"]
+    assert booking["service_name"] == expected["name"]
     assert booking["category"] == "combos"
-    assert booking["end"] == "11:30"          # 08:00 + 210 min
+    assert booking["end"] == availability.to_hhmm(480 + dur)
     row = server.sql(
         f"SELECT service_id, service_name, category, duration_min, end_min, busy_until_min "
         f"FROM bookings WHERE code = '{code}'")[0]
-    assert row == {"service_id": expected_id, "service_name": expected_name,
-                   "category": "combos", "duration_min": 210, "end_min": 690,
-                   "busy_until_min": 690}
+    assert row == {"service_id": expected["id"], "service_name": expected["name"],
+                   "category": "combos", "duration_min": dur, "end_min": 480 + dur,
+                   "busy_until_min": 480 + dur}
 
 
 def test_edit_rejects_name_and_phone_changes(api, admin, server, free_day):
@@ -601,12 +654,14 @@ def test_edit_keeps_the_status_flow_intact(api, admin, free_day):
 
 
 def test_edit_moved_booking_still_blocks_its_new_slot(api, admin, free_day):
+    dur = config.SERVICES_BY_ID["semipermanente"]["duration"]
+    step = config.SLOT_STEP_MIN
     code = _book(api, free_day, "08:00")
     admin.patch(f"/api/admin/bookings/{code}", json={"time": "11:00"})
-    # 11:00 + 90 min = ocupado hasta 12:30.
+    next_min = ((660 + dur + step - 1) // step) * step
     assert api.post("/api/bookings", json=booking_payload(free_day, "11:00")).status_code == 409
-    assert api.post("/api/bookings", json=booking_payload(free_day, "12:00")).status_code == 409
-    assert api.post("/api/bookings", json=booking_payload(free_day, "12:30")).status_code == 201
+    assert api.post("/api/bookings", json=booking_payload(free_day, availability.to_hhmm(next_min - step))).status_code == 409
+    assert api.post("/api/bookings", json=booking_payload(free_day, availability.to_hhmm(next_min))).status_code == 201
 
 
 def test_edit_moves_booking_to_a_new_date(api, admin, free_day, _day_pool):
@@ -640,6 +695,7 @@ def test_edit_moves_to_occupied_slot_on_new_date_conflicts(api, admin, free_day,
 
 
 def test_edit_updates_combo_and_subservices(api, admin, free_day):
+    expected = config.resolve_service("combo-unas-pestanas", {"unas": "semipermanente", "pestanas": "lifting"})
     code = _book(api, free_day, "08:00")
     r = admin.patch(
         f"/api/admin/bookings/{code}",
@@ -650,9 +706,9 @@ def test_edit_updates_combo_and_subservices(api, admin, free_day):
     )
     assert r.status_code == 200, r.text
     booking = r.json()["booking"]
-    assert booking["service_id"] == "combo-unas-pestanas:semipermanente+lifting"
-    assert booking["service_name"] == "Combo Uñas + Pestañas (Semipermanente + Lifting de pestañas)"
-    assert booking["end"] == "10:30"
+    assert booking["service_id"] == expected["id"]
+    assert booking["service_name"] == expected["name"]
+    assert booking["end"] == availability.to_hhmm(480 + expected["duration"])
 
 
 #  bloqueos
@@ -674,13 +730,28 @@ def test_all_day_block_closes_day_and_can_be_removed(api, admin, free_day):
 
 
 def test_partial_block_only_affects_its_range(api, admin, free_day):
+    dur = config.SERVICES_BY_ID["semipermanente"]["duration"]
     r = admin.post("/api/admin/blocks", json={"date": free_day.isoformat(), "start": "12:00", "end": "14:00"})
     assert r.status_code == 201
     slots = slots_of(api, free_day)
-    assert slots["08:00"] and slots["09:30"] and slots["10:30"]
-    assert not slots["11:00"]
-    assert not slots["13:00"]
-    assert slots["14:00"]
+    for t, avail in slots.items():
+        m = availability.to_minutes(t)
+        expected = not availability.overlaps(m, m + dur, 720, 840)
+        assert avail is expected, f"slot {t} esperado={expected}"
+
+
+def test_block_beyond_booking_window_is_still_listed_and_beyond_max_rejected(admin):
+    today = availability.now_local().date()
+    in_range = (today + timedelta(days=config.BOOKING_WINDOW_DAYS + 5)).isoformat()
+    r = admin.post("/api/admin/blocks", json={"date": in_range, "all_day": True, "reason": "Futura"})
+    assert r.status_code == 201
+    block_id = r.json()["id"]
+    listed = admin.get("/api/admin/blocks").json()["blocks"]
+    assert any(b["id"] == block_id for b in listed)
+    assert admin.delete(f"/api/admin/blocks/{block_id}").status_code == 200
+
+    too_far = (today + timedelta(days=config.ADMIN_MAX_RANGE_DAYS + 1)).isoformat()
+    assert admin.post("/api/admin/blocks", json={"date": too_far, "all_day": True}).status_code == 422
 
 
 def test_block_over_existing_booking_warns(api, admin, free_day):
@@ -692,11 +763,19 @@ def test_block_over_existing_booking_warns(api, admin, free_day):
 
 @pytest.mark.parametrize("body", [
     {"date": "2026-13-01", "all_day": True},
-    {"date": "2026-10-05", "start": "14:00", "end": "12:00"},
-    {"date": "2026-10-05"},
+    {"start": "14:00", "end": "12:00"},
+    {},
 ])
-def test_invalid_blocks(admin, body):
-    assert admin.post("/api/admin/blocks", json=body).status_code == 422
+def test_invalid_blocks(admin, free_day, body):
+    payload = {"date": free_day.isoformat(), **body}
+    assert admin.post("/api/admin/blocks", json=payload).status_code == 422
+
+
+def test_block_rejects_past_date(admin):
+    ayer = (availability.now_local().date() - timedelta(days=1)).isoformat()
+    r = admin.post("/api/admin/blocks", json={"date": ayer, "all_day": True})
+    assert r.status_code == 422
+    assert "pasado" in r.json()["error"]
 
 
 @pytest.mark.parametrize("block_id", ["abc", "-1", "999999"])

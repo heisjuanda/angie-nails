@@ -1,7 +1,7 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import config
-from availability import day_slots, is_slot_bookable, to_hhmm, to_minutes
+from availability import booking_window, day_slots, is_slot_bookable, to_hhmm, to_minutes
 
 HOURS = {d: [("08:00", "12:00")] for d in range(6)} | {6: []}
 MONDAY = date(2026, 10, 5)
@@ -56,8 +56,14 @@ def test_is_slot_bookable_checks_window_and_grid():
     assert is_slot_bookable(MONDAY, to_minutes("08:00"), 60, [], NOW, hours=HOURS)
     assert not is_slot_bookable(MONDAY, to_minutes("08:15"), 60, [], NOW, hours=HOURS)  # fuera de la grilla
     assert not is_slot_bookable(date(2026, 10, 1), to_minutes("08:00"), 60, [], NOW, hours=HOURS)  # pasado
-    far = date(2026, 12, 31)
-    assert not is_slot_bookable(far, to_minutes("08:00"), 60, [], NOW, hours=HOURS)  # fuera de la ventana
+    first, last = booking_window(NOW.date())
+    assert (last - first).days == config.BOOKING_WINDOW_DAYS - 1
+    in_window = last if last.weekday() != 6 else last - timedelta(days=1)
+    assert is_slot_bookable(in_window, to_minutes("08:00"), 60, [], NOW, hours=HOURS)
+    out_of_window = last + timedelta(days=1)
+    if out_of_window.weekday() == 6:
+        out_of_window += timedelta(days=1)
+    assert not is_slot_bookable(out_of_window, to_minutes("08:00"), 60, [], NOW, hours=HOURS)  # fuera de la ventana
 
 
 def test_long_service_offers_slots_until_closing():

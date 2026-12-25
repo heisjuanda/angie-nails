@@ -3,6 +3,7 @@
   const DOW = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
   const DOW_LONG = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
   const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+  const MONTHS_LONG = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
   const CATEGORY_LABEL = { unas: "Uñas", cejas: "Cejas", pestanas: "Pestañas", combos: "Combos" };
   const mobile = window.matchMedia("(max-width: 700px)");
 
@@ -41,6 +42,14 @@
     strip: q("[data-date-strip]"),
     prev: q("[data-date-prev]"),
     next: q("[data-date-next]"),
+    dateMonth: q("[data-date-month]"),
+    calToggle: q("[data-cal-toggle]"),
+    calToggleLabel: q("[data-cal-toggle-label]"),
+    calendar: q("[data-date-calendar]"),
+    calPrev: q("[data-cal-prev]"),
+    calNext: q("[data-cal-next]"),
+    calTitle: q("[data-cal-title]"),
+    calGrid: q("[data-cal-grid]"),
     times: q("[data-time-grid]"),
     submit: q("[data-submit]"),
     message: q("[data-form-message]"),
@@ -57,7 +66,11 @@
     activeStep: 1,
     config: null,
     dates: [],
+    dateSet: new Set(),
     page: 0,
+    calOpen: false,
+    calYear: null,
+    calMonth: null,
     category: null,
     serviceId: null,
     comboSelections: {},
@@ -128,14 +141,15 @@
 
     const complete = chosen.length === s.components.length;
     const savedMin = Number(s.duration_saved_min || 0);
+    const minComboDur = Number(state.config?.min_combo_duration_min || 30);
     const duration = refSubs.length
-      ? Math.max(30, refSubs.reduce((acc, item) => acc + Number(item.duration || 0), 0) - savedMin)
+      ? Math.max(minComboDur, refSubs.reduce((acc, item) => acc + Number(item.duration || 0), 0) - savedMin)
       : s.duration;
-    const anyNullPrice = !refSubs.length || refSubs.some((item) => item.price === null || item.price === undefined);
+    const anyNullPrice = !complete || chosen.some((item) => item.price === null || item.price === undefined);
     const price = anyNullPrice
       ? null
-      : Math.max(0, refSubs.reduce((acc, item) => acc + Number(item.price), 0) - Number(s.discount_cop || 0));
-    const price_label = formatCop(price);
+      : Math.max(0, chosen.reduce((acc, item) => acc + Number(item.price), 0) - Number(s.discount_cop || 0));
+    const price_label = complete ? formatCop(price) : "";
     const subNames = chosen.map((item) => item.name).join(" + ");
     const effectiveId = complete ? `${s.id}:${chosen.map((item) => item.id).join("+")}` : s.id;
     const fullName = complete ? `${s.name} (${subNames})` : s.name;
@@ -278,9 +292,10 @@
       text: allDone ? "✓ Combinación lista" : `${doneCount} de ${totalCount} elegidos`,
     });
 
+    const eyebrowText = s.discount_label ? `Personaliza tu combo · ${s.discount_label}` : "Personaliza tu combo";
     const head = h("div", { class: "combo-builder-head" }, [
       h("div", { class: "combo-builder-title-wrap" }, [
-        h("span", { class: "combo-builder-eyebrow", text: "Personaliza tu combo" }),
+        h("span", { class: "combo-builder-eyebrow", text: eyebrowText }),
         h("p", { class: "combo-builder-title" }, [
           "Elige qué servicios deseas en tu ",
           h("strong", { text: s.name }),
@@ -372,14 +387,15 @@
     ui.services.replaceChildren(...state.config.services.map((s) => {
       const input = h("input", { type: "radio", name: "service_id", value: s.id });
       input.addEventListener("change", () => selectService(s.id));
-      const durationText = s.duration ? formatDuration(s.duration) : "";
+      const isBundle = Boolean(s.components?.length);
+      const metaDetail = isBundle ? (s.discount_label || "") : (s.duration ? formatDuration(s.duration) : "");
       const metaChildren = [
         h("span", { class: "service-option-cat", text: CATEGORY_LABEL[s.category] ?? s.category }),
       ];
-      if (durationText) {
+      if (metaDetail) {
         metaChildren.push(
           h("span", { class: "service-option-dot", text: "·" }),
-          h("span", { class: "service-option-duration", text: durationText })
+          h("span", { class: "service-option-duration", text: metaDetail })
         );
       }
       return h("label", {
@@ -409,8 +425,8 @@
       if (s1.title) s1.title.textContent = s ? s.name : "—";
       if (s1.meta) {
         const sub = s?.sub_names || "";
-        const dur = formatDuration(s?.duration);
-        const pr = s?.price_label || "";
+        const dur = s?.complete ? formatDuration(s?.duration) : "";
+        const pr = s?.price_label || s?.discount_label || "";
         s1.meta.textContent = [sub, dur, pr].filter(Boolean).join(" · ") || "Servicio en estudio";
       }
     }
@@ -539,6 +555,10 @@
 
     if (prevService !== id) {
       state.time = null;
+      const allowed = new Set(s?.components || []);
+      state.comboSelections = Object.fromEntries(
+        Object.entries(state.comboSelections).filter(([cat]) => allowed.has(cat))
+      );
     }
 
     renderComboBuilder();
@@ -600,6 +620,7 @@
     renderDates();
     renderTimes();
     renderSummary();
+    applyStepClasses();
   }
 
   function isOpenDay(iso) {
@@ -611,12 +632,116 @@
     return slots ? slots.some((s) => s.available) : isOpenDay(iso);
   }
 
+  const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : "");
+
+  function renderDateMonth(visible) {
+    if (!ui.dateMonth || !visible.length) return;
+    const a = parseDate(visible[0]);
+    const b = parseDate(visible[visible.length - 1]);
+    if (a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth()) {
+      ui.dateMonth.textContent = `${cap(MONTHS_LONG[a.getMonth()])} ${a.getFullYear()}`;
+    } else if (a.getFullYear() === b.getFullYear()) {
+      ui.dateMonth.textContent = `${cap(MONTHS[a.getMonth()])} – ${cap(MONTHS[b.getMonth()])} ${a.getFullYear()}`;
+    } else {
+      ui.dateMonth.textContent = `${cap(MONTHS[a.getMonth()])} ${a.getFullYear()} – ${cap(MONTHS[b.getMonth()])} ${b.getFullYear()}`;
+    }
+  }
+
+  function setCalendarOpen(open, { focusToggle = false } = {}) {
+    if (!ui.calendar || !ui.calToggle) return;
+    state.calOpen = open;
+    ui.calendar.hidden = !open;
+    ui.calToggle.setAttribute("aria-expanded", String(open));
+    ui.calToggle.classList.toggle("is-open", open);
+    if (ui.calToggleLabel) {
+      ui.calToggleLabel.textContent = open ? "Ocultar calendario" : "Ver calendario";
+    }
+    if (open) {
+      const anchorIso = state.date || state.dates[state.page * pageSize()] || state.dates[0];
+      if (anchorIso) {
+        const d = parseDate(anchorIso);
+        state.calYear = d.getFullYear();
+        state.calMonth = d.getMonth();
+      }
+      renderCalendar();
+    } else if (focusToggle) {
+      ui.calToggle.focus();
+    }
+  }
+
+  function stepCalendarMonth(delta) {
+    if (state.calYear === null || state.calMonth === null) return;
+    const d = new Date(state.calYear, state.calMonth + delta, 1);
+    state.calYear = d.getFullYear();
+    state.calMonth = d.getMonth();
+    renderCalendar();
+  }
+
+  function renderCalendar() {
+    if (!ui.calGrid || !state.dates.length) return;
+    const firstD = parseDate(state.dates[0]);
+    const lastD = parseDate(state.dates[state.dates.length - 1]);
+    const minKey = firstD.getFullYear() * 12 + firstD.getMonth();
+    const maxKey = lastD.getFullYear() * 12 + lastD.getMonth();
+    let curKey = (state.calYear ?? firstD.getFullYear()) * 12 + (state.calMonth ?? firstD.getMonth());
+    curKey = Math.min(Math.max(curKey, minKey), maxKey);
+    state.calYear = Math.floor(curKey / 12);
+    state.calMonth = curKey % 12;
+
+    if (ui.calTitle) ui.calTitle.textContent = `${cap(MONTHS_LONG[state.calMonth])} ${state.calYear}`;
+    if (ui.calPrev) ui.calPrev.disabled = curKey <= minKey;
+    if (ui.calNext) ui.calNext.disabled = curKey >= maxKey;
+
+    const firstOfMonth = new Date(state.calYear, state.calMonth, 1);
+    const leading = (firstOfMonth.getDay() + 6) % 7;
+    const daysInMonth = new Date(state.calYear, state.calMonth + 1, 0).getDate();
+    const ym = `${state.calYear}-${String(state.calMonth + 1).padStart(2, "0")}`;
+    const todayIso = state.dates[0];
+    const cells = [];
+
+    for (let i = 0; i < leading; i += 1) {
+      cells.push(h("span", { class: "cal-empty", "aria-hidden": "true" }));
+    }
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const iso = `${ym}-${String(day).padStart(2, "0")}`;
+      const inWindow = state.dateSet.has(iso);
+      const disabled = !inWindow || !hasAvailability(iso);
+      const isSelected = iso === state.date;
+      const cls = `cal-day${iso === todayIso ? " is-today" : ""}${inWindow ? "" : " is-outside"}`;
+      const btn = h("button", {
+        type: "button",
+        class: cls,
+        "data-cal-date": iso,
+        "aria-pressed": String(isSelected),
+        "aria-label": `${formatDateLong(iso)}${disabled ? ", sin horarios" : ""}`,
+        disabled,
+        text: String(day),
+      });
+      if (!disabled) {
+        btn.addEventListener("click", () => {
+          state.date = iso;
+          state.time = null;
+          const idx = state.dates.indexOf(iso);
+          if (idx >= 0) state.page = Math.floor(idx / pageSize());
+          setCalendarOpen(false, { focusToggle: true });
+          renderDates();
+          renderTimes();
+          renderSummary();
+          updateStepSummaries();
+        });
+      }
+      cells.push(btn);
+    }
+    ui.calGrid.replaceChildren(...cells);
+  }
+
   function renderDates() {
     const size = pageSize();
     const pages = Math.ceil(state.dates.length / size);
     state.page = Math.min(Math.max(0, state.page), pages - 1);
     const visible = state.dates.slice(state.page * size, state.page * size + size);
 
+    renderDateMonth(visible);
     ui.strip.style.gridTemplateColumns = `repeat(${size}, minmax(0, 1fr))`;
     ui.strip.replaceChildren(...visible.map((iso) => {
       const d = parseDate(iso);
@@ -638,11 +763,13 @@
         renderDates();
         renderTimes();
         renderSummary();
+        updateStepSummaries();
       });
       return btn;
     }));
     ui.prev.disabled = state.page === 0;
     ui.next.disabled = state.page >= pages - 1;
+    if (state.calOpen) renderCalendar();
   }
 
   function renderTimes() {
@@ -710,7 +837,10 @@
     }
     set("date", state.date && formatDateLong(state.date));
     set("time", state.time && formatTime(state.time));
-    set("price", s?.price_label);
+    const priceText = s?.price_label
+      ? (isCombo(s) && s.discount_label ? `${s.price_label} (${s.discount_label.toLowerCase()})` : s.price_label)
+      : null;
+    set("price", priceText);
   }
 
   let tsInitiated = false;
@@ -916,7 +1046,9 @@
       form_token: state.formToken,
     };
     if (isCombo(s)) {
-      payload.combo_selections = state.comboSelections;
+      payload.combo_selections = Object.fromEntries(
+        s.components.map((cat) => [cat, state.comboSelections[cat]])
+      );
     }
 
     let booked = false;
@@ -933,6 +1065,7 @@
       }
       if (res.status === 422 && data.fields) Object.entries(data.fields).forEach(([f, m]) => showError(f, m));
       if (res.status === 409) {
+        state.formToken = newFormToken();
         state.time = null;
         state.slots.clear();
         await loadAvailability({ force: true });
@@ -999,8 +1132,9 @@
         const pad = (n) => String(n).padStart(2, "0");
         const fmtG = (d) => `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
         const studioName = state.config?.studio?.name || "AC Luxury Aesthetics";
-        let locStr = data.location ? data.location.address : (state.config?.studio?.neighborhood ? `${state.config.studio.neighborhood}, Cali` : "La Flora, Cali");
-        if (data.location && !locStr.includes("Cali")) {
+        const city = state.config?.studio?.city || "Cali";
+        let locStr = data.location ? data.location.address : (state.config?.studio?.neighborhood ? `${state.config.studio.neighborhood}, ${city}` : `La Flora, ${city}`);
+        if (data.location && !locStr.includes(city)) {
           locStr += `, ${data.location.neighborhood}`;
         }
         const detailsStr = `Cita confirmada en ${studioName}.\nCódigo: ${data.code}\nServicio: ${sName}\nHorario: ${dText}\nDirección: ${locStr}\n\nGuía de Cuidados: ${window.location.origin}/cuidados/`;
@@ -1023,7 +1157,7 @@
           if (data.location.reference && data.location.reference !== data.location.address) {
             refEl.textContent = `${data.location.neighborhood} · ${data.location.reference}`;
           } else {
-            refEl.textContent = `${data.location.neighborhood} · Norte de Cali`;
+            refEl.textContent = data.location.neighborhood;
           }
         }
         if (mapsLink && data.location.maps_url) mapsLink.href = data.location.maps_url;
@@ -1048,6 +1182,7 @@
     state.date = null;
     state.time = null;
     state.page = 0;
+    setCalendarOpen(false);
     state.formToken = newFormToken();
     const locBox = form.querySelector("[data-success-location]");
     if (locBox) locBox.hidden = true;
@@ -1074,6 +1209,7 @@
     const first = parseDate(state.config.window.first);
     const last = parseDate(state.config.window.last);
     for (let d = new Date(first); d <= last; d.setDate(d.getDate() + 1)) state.dates.push(isoDate(d));
+    state.dateSet = new Set(state.dates);
 
     renderServices();
     renderDates();
@@ -1109,6 +1245,14 @@
 
     ui.prev.addEventListener("click", () => { state.page -= 1; renderDates(); });
     ui.next.addEventListener("click", () => { state.page += 1; renderDates(); });
+    if (ui.calToggle) ui.calToggle.addEventListener("click", () => setCalendarOpen(!state.calOpen));
+    if (ui.calPrev) ui.calPrev.addEventListener("click", () => stepCalendarMonth(-1));
+    if (ui.calNext) ui.calNext.addEventListener("click", () => stepCalendarMonth(1));
+    if (ui.calendar) {
+      ui.calendar.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && state.calOpen) setCalendarOpen(false, { focusToggle: true });
+      });
+    }
     if (ui.categories) {
       ui.categories.addEventListener("scroll", updateCategoryScrollState, { passive: true });
       if ("ResizeObserver" in window) {

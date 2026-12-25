@@ -24,7 +24,7 @@ def test_durations_are_positive_minutes():
         assert s["duration"] > 0, s["id"]
         if s["category"] == "combos":
             assert s["duration"] <= 600, s["id"]
-            assert s["duration"] >= 30, s["id"]
+            assert s["duration"] >= config.MIN_COMBO_DURATION_MIN, s["id"]
 
 
 def test_bundles_come_first_so_they_are_offered_first():
@@ -45,7 +45,7 @@ def test_last_slot_never_runs_past_midnight():
         for open_hhmm, close_hhmm in spans:
             last_start = to_minutes(close_hhmm) - config.SLOT_STEP_MIN
             for s in config.ALL_SERVICES:
-                assert last_start + s["duration"] <= 24 * 60, (
+                assert last_start + s["duration"] <= config.DAY_MINUTES, (
                     f"{s['id']} el día {weekday} ocupa después de medianoche"
                 )
 
@@ -81,15 +81,32 @@ def test_studio_location_config():
         assert config.ESTUDIO_DIRECCION == "Carrera 10 # 20-30"
         assert "Carrera+10+%23+20-30" in config.ESTUDIO_MAPS_URL
         assert quote_plus(neighborhood) in config.ESTUDIO_MAPS_URL
+
+        # Dirección privada en el mismo barrio no debe reemplazarse por la referencia pública
+        private_url = config.maps_url_for(f"Calle 58 # 4N-20, {neighborhood}")
+        assert "Calle+58" in private_url
+        assert private_url != config.STUDIO["maps_url"]
     finally:
         config.ESTUDIO_DIRECCION = orig_addr
         config.ESTUDIO_MAPS_URL = orig_maps
+
+
+def test_merge_studio_preserves_nested_defaults():
+    merged = config._merge_studio({
+        "social": {"instagram_handle": "@nuevo"},
+        "booking": {"code_prefix": "NV-"},
+    })
+    assert merged["social"]["instagram_handle"] == "@nuevo"
+    assert merged["social"]["instagram_url"] == config._DEFAULT_STUDIO["social"]["instagram_url"]
+    assert merged["booking"]["code_prefix"] == "NV-"
+    assert merged["booking"]["admin_mfa_issuer"] == config._DEFAULT_STUDIO["booking"]["admin_mfa_issuer"]
 
 
 def test_only_bundles_have_components_and_savings_fields():
     assert len(config.BUNDLES) == 4
     for b in config.BUNDLES:
         assert isinstance(b.get("components"), list) and len(b["components"]) in (2, 3)
+        assert b["price"] is None
         assert "discount_cop" in b
         assert "duration_saved_min" in b
     for s in config.SERVICES:

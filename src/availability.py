@@ -31,10 +31,12 @@ def day_slots(
     busy: list[tuple[int, int]],
     now: datetime,
     hours: dict[int, list[tuple[str, str]]] | None = None,
-    step: int = config.SLOT_STEP_MIN,
-    min_notice_hours: int = config.MIN_NOTICE_HOURS,
+    step: int | None = None,
+    min_notice_hours: int | None = None,
 ) -> list[dict]:
     hours = config.BUSINESS_HOURS if hours is None else hours
+    step = config.SLOT_STEP_MIN if step is None else step
+    min_notice_hours = config.MIN_NOTICE_HOURS if min_notice_hours is None else min_notice_hours
     earliest = now + timedelta(hours=min_notice_hours)
     slots = []
     for open_hhmm, close_hhmm in hours.get(day.weekday(), []):

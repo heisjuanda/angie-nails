@@ -39,21 +39,44 @@ def test_transitions(current, new, ok):
 
 
 def test_parse_block_all_day():
-    b = al.parse_block({"date": "2026-10-05", "all_day": True, "reason": "  viaje   a Bogotá "})
-    assert b == {"date": date(2026, 10, 5), "start_min": 0, "end_min": 1440, "reason": "viaje a Bogotá"}
+    b = al.parse_block({"date": FUTURE_DATE, "all_day": True, "reason": "  viaje   a Bogotá "})
+    assert b == {"date": _next_day, "start_min": 0, "end_min": config.DAY_MINUTES, "reason": "viaje a Bogotá"}
 
 
 def test_parse_block_partial():
-    b = al.parse_block({"date": "2026-10-05", "start": "08:00", "end": "12:30"})
+    b = al.parse_block({"date": FUTURE_DATE, "start": "08:00", "end": "12:30"})
     assert (b["start_min"], b["end_min"]) == (480, 750)
+
+
+def test_parse_block_accepts_today():
+    now = datetime(2026, 10, 5, 10, 0, tzinfo=config.TZ)
+    b = al.parse_block({"date": "2026-10-05", "all_day": True}, now=now)
+    assert b["date"] == date(2026, 10, 5)
+
+
+def test_parse_block_rejects_past_date():
+    now = datetime(2026, 10, 5, 10, 0, tzinfo=config.TZ)
+    with pytest.raises(al.AdminError) as e:
+        al.parse_block({"date": "2026-10-04", "all_day": True}, now=now)
+    assert e.value.status == 422
+    assert "pasado" in str(e.value)
+
+
+def test_parse_block_rejects_beyond_max_range():
+    now = datetime(2026, 10, 5, 10, 0, tzinfo=config.TZ)
+    too_far = (now.date() + timedelta(days=config.ADMIN_MAX_RANGE_DAYS + 1)).isoformat()
+    with pytest.raises(al.AdminError) as e:
+        al.parse_block({"date": too_far, "all_day": True}, now=now)
+    assert e.value.status == 422
+    assert "rango" in str(e.value)
 
 
 @pytest.mark.parametrize("data,status", [
     ({"date": "x", "all_day": True}, 422),
-    ({"date": "2026-10-05", "start": "12:00", "end": "08:00"}, 422),
-    ({"date": "2026-10-05", "start": "10:00", "end": "10:00"}, 422),
-    ({"date": "2026-10-05", "start": "8", "end": "9"}, 422),
-    ({"date": "2026-10-05"}, 422),
+    ({"date": FUTURE_DATE, "start": "12:00", "end": "08:00"}, 422),
+    ({"date": FUTURE_DATE, "start": "10:00", "end": "10:00"}, 422),
+    ({"date": FUTURE_DATE, "start": "8", "end": "9"}, 422),
+    ({"date": FUTURE_DATE}, 422),
     (None, 400),
     ([], 400),
 ])
@@ -64,7 +87,7 @@ def test_parse_block_errors(data, status):
 
 
 def test_parse_block_reason_truncated():
-    assert len(al.parse_block({"date": "2026-10-05", "all_day": True, "reason": "x" * 500})["reason"]) == 120
+    assert len(al.parse_block({"date": FUTURE_DATE, "all_day": True, "reason": "x" * 500})["reason"]) == config.BLOCK_REASON_MAX_LEN
 
 
 def test_serialize_booking():
@@ -290,14 +313,15 @@ def test_db_active_sql_logic_in_sqlite():
     # 4. Cita pasada (ayer) creada hace 1 hora (< 24h) -> VENCIDA (0)
     # 5. Cita de hoy cuya hora ya pasó hace 1 hora, creada hace 2 horas (< 24h) -> VENCIDA (0)
     # 6. Cita confirmada en el pasado y creada hace 50 horas -> ACTIVA (1)
+    tz_mod = f"{int(config.TZ_OFFSET_HOURS)} hours"
     con.executescript(f"""
         INSERT INTO bookings VALUES
-          ('FUTURA_2H',  'pending',   datetime('now', '-2 hours'),  date('now', '-5 hours', '+3 days'), 600),
-          ('FUTURA_13H', 'pending',   datetime('now', '-13 hours'), date('now', '-5 hours', '+3 days'), 600),
-          ('FUTURA_25H', 'pending',   datetime('now', '-25 hours'), date('now', '-5 hours', '+3 days'), 600),
-          ('AYER_1H',    'pending',   datetime('now', '-1 hours'),  date('now', '-5 hours', '-1 days'), 600),
-          ('HOY_PASADA', 'pending',   datetime('now', '-2 hours'),  date('now', '-5 hours'),            0),
-          ('CONFIRMADA', 'confirmed', datetime('now', '-50 hours'), date('now', '-5 hours', '-1 days'), 600);
+          ('FUTURA_2H',  'pending',   datetime('now', '-2 hours'),  date('now', '{tz_mod}', '+3 days'), 600),
+          ('FUTURA_13H', 'pending',   datetime('now', '-13 hours'), date('now', '{tz_mod}', '+3 days'), 600),
+          ('FUTURA_25H', 'pending',   datetime('now', '-25 hours'), date('now', '{tz_mod}', '+3 days'), 600),
+          ('AYER_1H',    'pending',   datetime('now', '-1 hours'),  date('now', '{tz_mod}', '-1 days'), 600),
+          ('HOY_PASADA', 'pending',   datetime('now', '-2 hours'),  date('now', '{tz_mod}'),            0),
+          ('CONFIRMADA', 'confirmed', datetime('now', '-50 hours'), date('now', '{tz_mod}', '-1 days'), 600);
     """)
     rows = dict(con.execute(f"SELECT code, {db._active()} FROM bookings").fetchall())
     assert rows == {
@@ -308,5 +332,12 @@ def test_db_active_sql_logic_in_sqlite():
         "HOY_PASADA": 0,
         "CONFIRMADA": 1,
     }
+
+
+def test_db_booking_columns_follows_pending_ttl_changes(monkeypatch):
+    import db
+
+    monkeypatch.setattr(config, "PENDING_TTL_HOURS", 48)
+    assert "-48 hours" in db._booking_columns()
 
 
