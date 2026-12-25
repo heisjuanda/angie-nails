@@ -615,30 +615,190 @@ function initStickyBookingBar() {
   }
 }
 
-/*  mapa diferido */
-function initLazyMap() {
-  const iframe = document.querySelector(".map-container iframe[data-src]");
-  if (!iframe) return;
+/*  mapa interactivo (tiles OSM con pin fijo a la coordenada) */
+function latLonToWorld(lat, lon, zoom) {
+  const scale = 256 * (2 ** zoom);
+  const x = ((lon + 180) / 360) * scale;
+  const rad = (lat * Math.PI) / 180;
+  const y = (0.5 - Math.log(Math.tan(Math.PI / 4 + rad / 2)) / (2 * Math.PI)) * scale;
+  return { x, y };
+}
 
-  const loadIframe = () => {
-    if (iframe.dataset.src) {
-      iframe.src = iframe.dataset.src;
-      iframe.removeAttribute("data-src");
+function initInteractiveMap() {
+  const container = $("[data-map]");
+  if (!container) return;
+
+  const stage = $("[data-map-stage]", container);
+  const tilesLayer = $("[data-map-tiles]", container);
+  const pin = $("[data-map-pin]", container);
+  const zoomInBtn = $('[data-map-zoom="in"]', container);
+  const zoomOutBtn = $('[data-map-zoom="out"]', container);
+  const centerBtn = $("[data-map-center]", container);
+
+  const pinLat = Number(container.dataset.lat);
+  const pinLon = Number(container.dataset.lon);
+  const defaultZoom = Number(container.dataset.zoom) || 17;
+  const MIN_ZOOM = 14;
+  const MAX_ZOOM = 19;
+  const TILE_SIZE = 256;
+
+  if (!Number.isFinite(pinLat) || !Number.isFinite(pinLon)) return;
+
+  let zoom = defaultZoom;
+  let center = latLonToWorld(pinLat, pinLon, zoom);
+  let loaded = false;
+  const tileCache = new Map();
+
+  function render() {
+    if (!loaded) return;
+    const width = stage.clientWidth;
+    const height = stage.clientHeight;
+    if (!width || !height) return;
+
+    const worldSize = TILE_SIZE * (2 ** zoom);
+    center.y = Math.max(0, Math.min(worldSize, center.y));
+
+    const vx = center.x - width / 2;
+    const vy = center.y - height / 2;
+    const numTiles = 2 ** zoom;
+
+    const txMin = Math.floor(vx / TILE_SIZE) - 1;
+    const txMax = Math.floor((vx + width) / TILE_SIZE) + 1;
+    const tyMin = Math.max(0, Math.floor(vy / TILE_SIZE) - 1);
+    const tyMax = Math.min(numTiles - 1, Math.floor((vy + height) / TILE_SIZE) + 1);
+
+    const visibleKeys = new Set();
+
+    for (let ty = tyMin; ty <= tyMax; ty++) {
+      for (let tx = txMin; tx <= txMax; tx++) {
+        const wrappedX = ((tx % numTiles) + numTiles) % numTiles;
+        const key = `${zoom}/${tx}/${ty}`;
+        visibleKeys.add(key);
+
+        let img = tileCache.get(key);
+        if (!img) {
+          img = document.createElement("img");
+          img.className = "map-tile";
+          img.alt = "";
+          img.width = TILE_SIZE;
+          img.height = TILE_SIZE;
+          img.draggable = false;
+          img.decoding = "async";
+          img.referrerPolicy = "strict-origin-when-cross-origin";
+          img.src = `https://tile.openstreetmap.org/${zoom}/${wrappedX}/${ty}.png`;
+          tileCache.set(key, img);
+          tilesLayer.append(img);
+        }
+        img.style.transform = `translate3d(${Math.round(tx * TILE_SIZE - vx)}px, ${Math.round(ty * TILE_SIZE - vy)}px, 0)`;
+      }
     }
+
+    for (const [key, img] of tileCache) {
+      if (!visibleKeys.has(key)) {
+        img.remove();
+        tileCache.delete(key);
+      }
+    }
+
+    const pinWorld = latLonToWorld(pinLat, pinLon, zoom);
+    pin.style.transform = `translate3d(${pinWorld.x - vx}px, ${pinWorld.y - vy}px, 0)`;
+
+    if (zoomInBtn) zoomInBtn.disabled = zoom >= MAX_ZOOM;
+    if (zoomOutBtn) zoomOutBtn.disabled = zoom <= MIN_ZOOM;
+  }
+
+  function setZoom(nextZoom, anchorX, anchorY) {
+    const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
+    if (clamped === zoom) return;
+    const factor = 2 ** (clamped - zoom);
+    if (anchorX !== undefined && anchorY !== undefined) {
+      const dx = anchorX - stage.clientWidth / 2;
+      const dy = anchorY - stage.clientHeight / 2;
+      center.x = (center.x + dx) * factor - dx;
+      center.y = (center.y + dy) * factor - dy;
+    } else {
+      center.x *= factor;
+      center.y *= factor;
+    }
+    zoom = clamped;
+    render();
+  }
+
+  if (zoomInBtn) zoomInBtn.addEventListener("click", () => setZoom(zoom + 1));
+  if (zoomOutBtn) zoomOutBtn.addEventListener("click", () => setZoom(zoom - 1));
+  if (centerBtn) {
+    centerBtn.addEventListener("click", () => {
+      zoom = defaultZoom;
+      center = latLonToWorld(pinLat, pinLon, zoom);
+      render();
+    });
+  }
+
+  let dragging = false;
+  let pointerId = null;
+  let startX = 0;
+  let startY = 0;
+  let startCenterX = 0;
+  let startCenterY = 0;
+
+  stage.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    if (e.target.closest("a, button")) return;
+    dragging = true;
+    pointerId = e.pointerId;
+    startX = e.clientX;
+    startY = e.clientY;
+    startCenterX = center.x;
+    startCenterY = center.y;
+    stage.setPointerCapture(pointerId);
+    stage.classList.add("is-dragging");
+  });
+
+  stage.addEventListener("pointermove", (e) => {
+    if (!dragging || e.pointerId !== pointerId) return;
+    center.x = startCenterX - (e.clientX - startX);
+    center.y = startCenterY - (e.clientY - startY);
+    render();
+  });
+
+  const endDrag = (e) => {
+    if (!dragging || e.pointerId !== pointerId) return;
+    dragging = false;
+    stage.classList.remove("is-dragging");
+    if (stage.hasPointerCapture(pointerId)) stage.releasePointerCapture(pointerId);
   };
+
+  stage.addEventListener("pointerup", endDrag);
+  stage.addEventListener("pointercancel", endDrag);
+
+  stage.addEventListener("dblclick", (e) => {
+    if (e.target.closest("a, button")) return;
+    const rect = stage.getBoundingClientRect();
+    setZoom(zoom + 1, e.clientX - rect.left, e.clientY - rect.top);
+  });
+
+  const start = () => {
+    if (loaded) return;
+    loaded = true;
+    render();
+  };
+
+  if ("ResizeObserver" in window) {
+    new ResizeObserver(() => render()).observe(stage);
+  } else {
+    window.addEventListener("resize", render, { passive: true });
+  }
 
   if ("IntersectionObserver" in window) {
     const observer = new IntersectionObserver((entries) => {
-      entries.forEach((entry) => {
-        if (entry.isIntersecting) {
-          loadIframe();
-          observer.disconnect();
-        }
-      });
+      if (entries.some((entry) => entry.isIntersecting)) {
+        start();
+        observer.disconnect();
+      }
     }, { rootMargin: "400px 0px" });
-    observer.observe(iframe);
+    observer.observe(container);
   } else {
-    loadIframe();
+    start();
   }
 }
 
@@ -661,6 +821,6 @@ document.addEventListener("DOMContentLoaded", () => {
   initPortfolio();
   initServices();
   initStickyBookingBar();
-  initLazyMap();
+  initInteractiveMap();
   $$("[data-year]").forEach((n) => { n.textContent = new Date().getFullYear(); });
 });

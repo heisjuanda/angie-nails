@@ -119,6 +119,7 @@ def test_sync_branding_with_custom_name_and_revert():
         assert "Valentina Gómez" in index_text
         assert "El Poblado" in index_text
         assert "Medellín" in index_text
+        assert 'data-lat="6.200000" data-lon="-75.500000"' in index_text
 
         admin_text = (ROOT / "public" / "admin" / "index.html").read_text(encoding="utf-8")
         assert "Panel · Studio Demo" in admin_text

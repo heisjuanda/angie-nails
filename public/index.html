@@ -32,7 +32,7 @@
     <link rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400;1,500&family=Jost:wght@300;400;500&display=swap">
   </noscript>
-  <link rel="stylesheet" href="/css/styles.min.css?v=2">
+  <link rel="stylesheet" href="/css/styles.min.css?v=3">
 
   <script type="application/ld+json">
   {
@@ -294,7 +294,7 @@
     ]
   }
   </script>
-  <script src="/js/main.min.js?v=2" defer></script>
+  <script src="/js/main.min.js?v=3" defer></script>
   <script src="/js/booking.min.js?v=2" defer></script>
 </head>
 
@@ -891,9 +891,8 @@
             <div class="map-toolbar">
               <span>
                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                  <circle cx="12" cy="12" r="10" />
-                  <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
-                  <path d="M2 12h20" />
+                  <path d="M12 21s-7-5.3-7-11a7 7 0 0 1 14 0c0 5.7-7 11-7 11z" />
+                  <circle cx="12" cy="10" r="2.5" />
                 </svg>
                 Av 3bn #56-00, Urb. La Flora, Cali, Valle del Cauca
               </span>
@@ -906,20 +905,45 @@
               </a>
             </div>
 
-            <div class="map-container">
-              <iframe
-                data-src="https://www.openstreetmap.org/export/embed.html?bbox=-76.516833%2C3.484833%2C-76.510833%2C3.488833&amp;layer=mapnik&amp;marker=3.486833%2C-76.513833"
-                title="Ubicación: Av 3bn #56-00, Urb. La Flora, Cali, Valle del Cauca" loading="lazy" width="100%"
-                height="100%">
-              </iframe>
-
-              <div class="map-overlay-pin" aria-hidden="true">
-                <div class="pin-bubble">
-                  <span class="pin-dot"></span>
-                  Av 3bn #56-00, Urb. La Flora, Cali, Valle del Cauca
+            <div class="map-container" data-map data-lat="3.486833" data-lon="-76.513833" data-zoom="17"
+              role="region" aria-label="Mapa de ubicación: Av 3bn #56-00, Urb. La Flora, Cali, Valle del Cauca">
+              <div class="map-stage" data-map-stage>
+                <div class="map-tiles" data-map-tiles aria-hidden="true"></div>
+                <div class="map-pin" data-map-pin>
+                  <a class="pin-card" aria-label="Abrir ubicación en Google Maps"
+                    href="https://maps.google.com/?q=3.486833,-76.513833" target="_blank" rel="noopener" data-maps-link>
+                    <span class="pin-label" data-brand-name>Luxury Aesthetics</span>
+                    <span class="pin-marker" aria-hidden="true">
+                      <img class="pin-logo" src="/img/logo-ac-400.avif" alt="" width="40" height="40" loading="lazy"
+                        decoding="async">
+                    </span>
+                  </a>
+                  <span class="pin-pulse" aria-hidden="true"></span>
                 </div>
-                <div class="pin-point"></div>
               </div>
+
+              <div class="map-controls" role="group" aria-label="Controles del mapa">
+                <button class="map-ctrl-btn" type="button" data-map-zoom="in" aria-label="Acercar mapa">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12 5v14M5 12h14" />
+                  </svg>
+                </button>
+                <button class="map-ctrl-btn" type="button" data-map-zoom="out" aria-label="Alejar mapa">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M5 12h14" />
+                  </svg>
+                </button>
+                <button class="map-ctrl-btn" type="button" data-map-center aria-label="Centrar en el estudio"
+                  title="Centrar en el estudio">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3" />
+                    <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+                  </svg>
+                </button>
+              </div>
+
+              <a class="map-attribution" href="https://www.openstreetmap.org/copyright" target="_blank"
+                rel="noopener">© OpenStreetMap</a>
             </div>
           </div>
 
